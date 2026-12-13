@@ -293,6 +293,7 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
     _requestUICallback = true;
   }
 
+  /// Services editor requests and parameter traffic on the main queue.
   void startIdleTimer()
   {
     if (_idleTimer) return;
@@ -301,9 +302,13 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
 
     auto plugin = _plugin;
     auto *flag = &_requestUICallback;
-    auto *processing = &_initialized;  // true between start_processing/stop_processing
+    // The timer can outlive its owner when an XPC worker releases the unit.
+    __weak ClapAUv3AudioUnit *owner = _audioUnit;
     auto *self = this;
     dispatch_source_set_event_handler(_idleTimer, ^{
+      __attribute__((objc_precise_lifetime)) ClapAUv3AudioUnit *unit = owner;
+      if (!unit) return;
+
       // Move parameter events in both directions when the host has stopped
       // rendering. Runs first so that what the flush pulls out of the plugin
       // reaches the host in this tick's drain rather than the next.
@@ -340,7 +345,7 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
       // Do NOT call on_main_thread() while the plugin is processing.
       // JUCE's on_main_thread() acquires locks that process() also needs —
       // calling both concurrently (main thread vs render thread) deadlocks.
-      if (processing->load()) return;
+      if (self->_initialized.load()) return;
 
       // Service request_callback
       if (flag->exchange(false))
@@ -1530,12 +1535,6 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
       AUV3LOG("init: initial latency = %u samples", _impl->_cachedLatencySamples);
     }
 
-    // Start the idle timer on the main queue. This services request_callback()
-    // (on_main_thread) between render cycles. We don't use the global os::attach
-    // mechanism — its CFRunLoopTimer is unreliable in out-of-process AUv3.
-    AUV3LOG("init: starting idle timer on main queue");
-    _impl->startIdleTimer();
-
     // Find the channel layouts the plugin accepts besides its own, while it is
     // still deactivated.
     {
@@ -1558,6 +1557,8 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
       [self _wireParameterObserver];
     }
 
+    // Publish the unit to the main queue only after port probing and setup.
+    _impl->startIdleTimer();
     AUV3LOG("init: completed successfully");
   }
   catch (int e)
