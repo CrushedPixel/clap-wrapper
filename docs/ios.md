@@ -194,6 +194,10 @@ before Xcode signs the containing app. If you use separate CMake projects,
 make sure Xcode can see the extension target in the app's project or a
 subproject. See [CMake's embedding rules](https://cmake.org/cmake/help/latest/prop_tgt/XCODE_EMBED_type.html).
 
+The standalone target defaults to Xcode's `$(LOCAL_APPS_DIR)` install path
+so Archive includes the app under `Products/Applications/`. An explicit
+install path on the target or in the CMake project takes precedence.
+
 The default plist templates use each target's `PRODUCT_BUNDLE_IDENTIFIER`
 and `TARGETED_DEVICE_FAMILY` settings. Keep the bundle ID suffix and device
 families consistent when changing signing settings in Xcode. The iOS

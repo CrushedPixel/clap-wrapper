@@ -250,6 +250,13 @@ function(target_add_auv3_standalone_ios_wrapper)
             XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
             )
 
+    # An empty install path leaves the containing app in UninstalledProducts
+    # during Archive. Preserve any install path chosen by the caller.
+    get_property(_has_install_path TARGET ${AUSAIOS_TARGET} PROPERTY XCODE_ATTRIBUTE_INSTALL_PATH SET)
+    if (NOT _has_install_path AND NOT DEFINED CMAKE_XCODE_ATTRIBUTE_INSTALL_PATH)
+        set_property(TARGET ${AUSAIOS_TARGET} PROPERTY XCODE_ATTRIBUTE_INSTALL_PATH "$(LOCAL_APPS_DIR)")
+    endif()
+
     # --- Signing ---
     # Apply DEVELOPMENT_TEAM to host AND appex. They must agree or the
     # embedded appex won't validate against the host on device install.
