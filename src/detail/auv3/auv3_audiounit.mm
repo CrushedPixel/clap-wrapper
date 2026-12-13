@@ -2649,6 +2649,12 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   auto *gui = _impl->_plugin->_ext._gui;
   auto *plugin = _impl->_plugin->_plugin;
 
+#if TARGET_OS_IPHONE
+  // UIKit owns the host's frame, including compact and split-screen presentations.
+  const CGSize available = parentView.bounds.size;
+  if (gui->can_resize(plugin) && available.width > 0 && available.height > 0)
+    [self setGUISize:(uint32_t)available.width height:(uint32_t)available.height];
+#else
   // Resize the parent view BEFORE set_parent() so the CLAP plugin's
   // subview is created inside a properly-sized container. Without this
   // the container is 0x0 and plugins that clip to parent bounds are invisible.
@@ -2656,19 +2662,21 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   {
     [parentView setFrame:CGRectMake(0, 0, _impl->_guiWidth, _impl->_guiHeight)];
   }
+#endif
 
   clap_window_t window;
   window.api = _windowApi;
 #if TARGET_OS_IPHONE
-  // CLAP's clap_window union has no UIKit-typed member. The `ptr` slot is
-  // the generic escape hatch; the hosted plugin reads it as a UIView*.
-  window.ptr = (__bridge void *)parentView;
+  window.uikit = (__bridge void *)parentView;
 #else
   window.cocoa = (__bridge void *)parentView;
 #endif
-  gui->set_parent(plugin, &window);
-  gui->show(plugin);
+  if (!gui->set_parent(plugin, &window) || !gui->show(plugin)) return NO;
   _impl->_guiShown = true;
+#if TARGET_OS_IPHONE
+  // Reconcile subviews created after the host's first layout pass.
+  [parentView setNeedsLayout];
+#endif
 
   // Update the IHost gui_request_resize to notify the view controller
   _impl->_guiParentView = parentView;
