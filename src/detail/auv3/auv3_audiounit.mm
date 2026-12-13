@@ -302,9 +302,9 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
 
     auto plugin = _plugin;
     auto *flag = &_requestUICallback;
+    auto *self = this;
     // The timer can outlive its owner when an XPC worker releases the unit.
     __weak ClapAUv3AudioUnit *owner = _audioUnit;
-    auto *self = this;
     dispatch_source_set_event_handler(_idleTimer, ^{
       __attribute__((objc_precise_lifetime)) ClapAUv3AudioUnit *unit = owner;
       if (!unit) return;
@@ -342,9 +342,8 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
         }
       }
 
-#if !CLAP_WRAPPER_AUV3_MAIN_QUEUE
-      // Some JUCE plugins take process locks in on_main_thread(). Only opt
-      // into concurrent callbacks for plugins that can service them safely.
+#if !TARGET_OS_IOS || !CLAP_WRAPPER_AUV3_MAIN_QUEUE
+      // Plugins that take process locks in on_main_thread() must defer callbacks.
       if (self->_initialized.load()) return;
 #endif
 
@@ -1158,7 +1157,7 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
   // holding the lock — so the decision cannot be stale.
   void flushEvents(const clap_input_events_t *in_events)
   {
-#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+#if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
     // Inactive AU parameter writes can arrive on XPC workers. Deliver them
     // before returning to the host, on the same queue as state and activation.
     if (!NSThread.isMainThread)
@@ -2183,7 +2182,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 /// Includes the CLAP state chunk in the host's document.
 - (NSDictionary<NSString *, id> *)fullState
 {
-#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+#if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
   if (!NSThread.isMainThread)
   {
     // State and editor callbacks share the plugin's main-thread state.
@@ -2220,7 +2219,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 /// Restores the plugin and updates the parameter cache.
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState
 {
-#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+#if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
   if (!NSThread.isMainThread)
   {
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -2281,7 +2280,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 /// Negotiates the audio configuration and starts CLAP processing.
 - (BOOL)allocateRenderResourcesAndReturnError:(NSError **)outError
 {
-#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+#if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
   // XPC workers may enter activate() concurrently with on_main_thread().
   // Serialize the entire transition before acquiring any render locks.
   if (!NSThread.isMainThread)
@@ -2509,7 +2508,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 /// Drains outstanding renders and returns the plugin to its inactive state.
 - (void)deallocateRenderResources
 {
-#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+#if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
   // As with activation, the plugin may synchronously update editor state.
   if (!NSThread.isMainThread)
   {
@@ -2630,9 +2629,8 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
     impl->_renderedSinceIdle = true;
     impl->_renderInFlight.fetch_sub(1);
 
-    // The idle timer handles request_callback() on the main queue. Plugins
-    // that can run on_main_thread() concurrently with process() can opt in
-    // to servicing callbacks during playback with CLAP_WRAPPER_AUV3_MAIN_QUEUE.
+    // The idle timer handles request_callback() outside the audio thread.
+    // On iOS, IOS_MAIN_QUEUE lets plugins service callbacks during playback.
 
     return status;
   };
@@ -2694,6 +2692,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   return YES;
 }
 
+/// Attach the prepared editor to the host's view.
 - (BOOL)parentGUIInView:(CLAPWRAP_ViewClass *)parentView
 {
   if (!_impl || !_impl->_plugin || !_impl->_plugin->_ext._gui) return NO;
@@ -2726,7 +2725,9 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 #else
   window.cocoa = (__bridge void *)parentView;
 #endif
-  if (!gui->set_parent(plugin, &window) || !gui->show(plugin)) return NO;
+  if (!gui->set_parent(plugin, &window)) return NO;
+  // Embedded editors can be visible after set_parent even when show returns false.
+  gui->show(plugin);
   _impl->_guiShown = true;
 #if TARGET_OS_IPHONE
   // Reconcile subviews created after the host's first layout pass.

@@ -75,8 +75,9 @@ older CLAP, the iOS build will not compile.
 
 The host sets the bounds of the embedded editor. For a resizable plugin,
 the wrapper offers those bounds through `adjust_size` and `set_size` before
-calling `set_parent`. The plugin should handle later size changes as the
-host lays out its view.
+calling `set_parent`. Once parenting succeeds, the wrapper treats the editor
+as attached even if `show` returns false. The plugin should handle later
+size changes as the host lays out its view.
 
 **5. AU identity must be given in CMake.**
 On macOS the wrapper builds a small helper tool that opens your CLAP and
@@ -208,27 +209,24 @@ extension template tags `aufx` and `aumf` as `Effects` and other types as
 
 ### Optional main-queue callbacks
 
-By default the idle timer defers CLAP `on_main_thread()` callbacks while
-processing is active. Some plugins need these callbacks during playback
-and share main-thread state between their editor and lifecycle methods.
-To enable this behavior, set the compile definition on each target that
-compiles the AUv3 wrapper after creating the targets above.
+The default AUv3 wrapper defers CLAP `on_main_thread()` callbacks during
+playback. Plugins that share main-thread state between their editor and
+lifecycle methods can opt in to main-queue delivery on iOS.
 
-```cmake
-foreach(target myplug_auv3 myplug_ios_host)
-    target_compile_definitions(${target} PRIVATE CLAP_WRAPPER_AUV3_MAIN_QUEUE=1)
-endforeach()
-```
+Pass the `IOS_MAIN_QUEUE` flag to `target_add_auv3_wrapper`, or
+`AUV3_IOS_MAIN_QUEUE` to `make_clapfirst_plugins`. The app created by
+`target_add_auv3_standalone_ios_wrapper` inherits the extension's setting.
+The option is off by default and has no effect on macOS.
 
 With this option, the timer can service `request_callback()` during playback.
-The wrapper also runs state save and restore, render resource allocation and
-deallocation, and inactive parameter flushes on the main queue. Calls from
-other threads wait for the queue to finish. Audio rendering stays on the
-render thread.
+State save and restore, render resource allocation and deallocation, and
+inactive parameter flushes run on the main queue. A caller on another thread
+waits for the main queue to finish. Audio rendering stays on the render thread.
 
-Enable this only if the plugin can run `on_main_thread()` concurrently with
-`process()`. A host that blocks the main thread waiting for a worker making
-one of these synchronous calls can deadlock.
+Only enable this for plugins that can run `on_main_thread()` concurrently with
+`process()`. A host can deadlock if its main thread waits for a worker making
+one of these synchronous calls. Test session restore, starting and stopping
+playback, and instance removal in the intended hosts before enabling it.
 
 ## Running
 
