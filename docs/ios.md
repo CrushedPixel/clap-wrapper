@@ -206,6 +206,30 @@ families consistent when changing signing settings in Xcode. The iOS
 extension template tags `aufx` and `aumf` as `Effects` and other types as
 `Synth`.
 
+### Optional main-queue callbacks
+
+By default the idle timer defers CLAP `on_main_thread()` callbacks while
+processing is active. Some plugins need these callbacks during playback
+and share main-thread state between their editor and lifecycle methods.
+To enable this behavior, set the compile definition on each target that
+compiles the AUv3 wrapper after creating the targets above.
+
+```cmake
+foreach(target myplug_auv3 myplug_ios_host)
+    target_compile_definitions(${target} PRIVATE CLAP_WRAPPER_AUV3_MAIN_QUEUE=1)
+endforeach()
+```
+
+With this option, the timer can service `request_callback()` during playback.
+The wrapper also runs state save and restore, render resource allocation and
+deallocation, and inactive parameter flushes on the main queue. Calls from
+other threads wait for the queue to finish. Audio rendering stays on the
+render thread.
+
+Enable this only if the plugin can run `on_main_thread()` concurrently with
+`process()`. A host that blocks the main thread waiting for a worker making
+one of these synchronous calls can deadlock.
+
 ## Running
 
 Simulator:

@@ -342,10 +342,11 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
         }
       }
 
-      // Do NOT call on_main_thread() while the plugin is processing.
-      // JUCE's on_main_thread() acquires locks that process() also needs —
-      // calling both concurrently (main thread vs render thread) deadlocks.
+#if !CLAP_WRAPPER_AUV3_MAIN_QUEUE
+      // Some JUCE plugins take process locks in on_main_thread(). Only opt
+      // into concurrent callbacks for plugins that can service them safely.
       if (self->_initialized.load()) return;
+#endif
 
       // Service request_callback
       if (flag->exchange(false))
@@ -1157,6 +1158,17 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
   // holding the lock — so the decision cannot be stale.
   void flushEvents(const clap_input_events_t *in_events)
   {
+#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+    // Inactive AU parameter writes can arrive on XPC workers. Deliver them
+    // before returning to the host, on the same queue as state and activation.
+    if (!NSThread.isMainThread)
+    {
+      dispatch_sync(dispatch_get_main_queue(), ^{
+        flushEvents(in_events);
+      });
+      return;
+    }
+#endif
     ClapWrapper::detail::shared::SpinLockGuard processGuard(_processLock);
     flushEventsLocked(in_events);
   }
@@ -2168,8 +2180,20 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 
 // --- State save/restore ---
 
+/// Includes the CLAP state chunk in the host's document.
 - (NSDictionary<NSString *, id> *)fullState
 {
+#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+  if (!NSThread.isMainThread)
+  {
+    // State and editor callbacks share the plugin's main-thread state.
+    __block NSDictionary *state;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      state = self.fullState;
+    });
+    return state;
+  }
+#endif
   AUV3LOG("fullState (save): entered");
   NSMutableDictionary *state = [[super fullState] mutableCopy];
   if (!state) state = [NSMutableDictionary new];
@@ -2193,8 +2217,18 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   return state;
 }
 
+/// Restores the plugin and updates the parameter cache.
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState
 {
+#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+  if (!NSThread.isMainThread)
+  {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      self.fullState = fullState;
+    });
+    return;
+  }
+#endif
   AUV3LOG("setFullState (restore): entered");
   [super setFullState:fullState];
 
@@ -2244,8 +2278,23 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 
 // --- Render resources ---
 
+/// Negotiates the audio configuration and starts CLAP processing.
 - (BOOL)allocateRenderResourcesAndReturnError:(NSError **)outError
 {
+#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+  // XPC workers may enter activate() concurrently with on_main_thread().
+  // Serialize the entire transition before acquiring any render locks.
+  if (!NSThread.isMainThread)
+  {
+    __block NSError *error = nil;
+    __block BOOL allocated;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      allocated = [self allocateRenderResourcesAndReturnError:&error];
+    });
+    if (!allocated && outError) *outError = error;
+    return allocated;
+  }
+#endif
   AUV3LOG("allocateRenderResources: entered (thread=%{public}s)",
           [NSThread.currentThread.name UTF8String] ?: "unnamed");
 
@@ -2457,8 +2506,19 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   return YES;
 }
 
+/// Drains outstanding renders and returns the plugin to its inactive state.
 - (void)deallocateRenderResources
 {
+#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+  // As with activation, the plugin may synchronously update editor state.
+  if (!NSThread.isMainThread)
+  {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      [self deallocateRenderResources];
+    });
+    return;
+  }
+#endif
   AUV3LOG("deallocateRenderResources: entered (thread=%{public}s)",
           [NSThread.currentThread.name UTF8String] ?: "unnamed");
 
@@ -2570,14 +2630,9 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
     impl->_renderedSinceIdle = true;
     impl->_renderInFlight.fetch_sub(1);
 
-    // Do NOT dispatch on_main_thread() from the render block. Surge XT's
-    // on_main_thread() acquires JUCE locks that process() also needs — dispatching
-    // it asynchronously causes lock contention: on_main_thread() runs on main while
-    // process() runs on render thread, both needing the same lock → deadlock.
-    //
-    // The _requestUICallback flag is still set by request_callback(). It will be
-    // serviced when a GUI is active (via idle timer) or when the plugin is not
-    // processing (e.g., after deallocateRenderResources).
+    // The idle timer handles request_callback() on the main queue. Plugins
+    // that can run on_main_thread() concurrently with process() can opt in
+    // to servicing callbacks during playback with CLAP_WRAPPER_AUV3_MAIN_QUEUE.
 
     return status;
   };
