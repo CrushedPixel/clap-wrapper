@@ -3,6 +3,9 @@
 #pragma clang diagnostic ignored "-Wlanguage-extension-token"
 
 #import "auv3_audiounit.h"
+#if TARGET_OS_IOS
+#include "auv3_view_configuration_ios.h"
+#endif
 #include "auv3_parameters.h"
 #include "auv3_channellayout.h"
 #include "process.h"
@@ -1359,9 +1362,10 @@ static const char *const _windowApi = CLAP_WINDOW_API_UIKIT;
 static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 #endif
 
-// Private view controller method called from the audio unit below.
+// Private view controller methods used during editor size negotiation.
 @interface ClapAUv3ViewController (SizePublishing)
-- (void)_publishSizeWidth:(uint32_t)width height:(uint32_t)height;
+- (BOOL)_ensureGUIPrepared;
+- (void)_publishSizeWidth:(uint32_t)width height:(uint32_t)height resizeView:(BOOL)resizeView;
 @end
 
 // AUAudioUnitBus declares supportedChannelLayoutTags readonly, so a bus that
@@ -2774,6 +2778,13 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   // misbehaviour.
   auto *gui = _impl->_plugin->_ext._gui;
   if (gui->adjust_size) gui->adjust_size(_impl->_plugin->_plugin, &width, &height);
+  return [self _setAdjustedGUISize:width height:height];
+}
+
+/// Commit an agreed size while the caller holds the CLAP main-thread guard.
+- (BOOL)_setAdjustedGUISize:(uint32_t)width height:(uint32_t)height
+{
+  auto *gui = _impl->_plugin->_ext._gui;
   if (!gui->set_size(_impl->_plugin->_plugin, width, height)) return NO;
 
   // Keep the cached size in step: prepareGUIAndReturnWidth:height: hands it
@@ -2795,7 +2806,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   _impl->_guiWidth = width;
   _impl->_guiHeight = height;
   __strong ClapAUv3ViewController *vc = _impl->_viewController;
-  if (vc) [vc _publishSizeWidth:width height:height];
+  if (vc) [vc _publishSizeWidth:width height:height resizeView:YES];
 }
 
 // --- View controller ---
@@ -2817,6 +2828,66 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 {
   return (_impl && _impl->_plugin && _impl->_plugin->_ext._gui) ? YES : NO;
 }
+
+#if TARGET_OS_IOS
+/// Advertise every host presentation that can contain the embedded CLAP editor.
+- (NSIndexSet *)supportedViewConfigurations:(NSArray<AUAudioUnitViewConfiguration *> *)configurations
+{
+  if (!configurations.count || !self.providesUserInterface) return [NSIndexSet indexSet];
+
+  // An out-of-process host can ask on an XPC worker. CLAP's GUI queries
+  // require the main thread and the host needs an answer before it proceeds.
+  if (!NSThread.isMainThread)
+  {
+    __block NSIndexSet *supported;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      supported = [self supportedViewConfigurations:configurations];
+    });
+    return supported;
+  }
+
+  // Hosts can ask before requesting a view controller. Use the same GUI
+  // lifetime as preferredContentSize, without parenting or showing the editor.
+  if (![_factoryViewController _ensureGUIPrepared]) return [NSIndexSet indexSet];
+
+  auto mainGuard = _impl->_plugin->AlwaysMainThread();
+  return Clap::AUv3::supportedViewConfigurations(configurations, _impl->_plugin->_plugin,
+                                                 _impl->_plugin->_ext._gui,
+                                                 {_impl->_guiWidth, _impl->_guiHeight});
+}
+
+/// Publish the selected size even if the system has already attached the remote view.
+- (void)selectViewConfiguration:(AUAudioUnitViewConfiguration *)configuration
+{
+  if (!NSThread.isMainThread)
+  {
+    // The host can request the controller immediately after selecting a size.
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      [self selectViewConfiguration:configuration];
+    });
+    return;
+  }
+
+  if (!_impl || !_impl->_guiCreated) return;
+  auto mainGuard = _impl->_plugin->AlwaysMainThread();
+  const auto size = Clap::AUv3::sizeForViewConfiguration(configuration, _impl->_plugin->_plugin,
+                                                         _impl->_plugin->_ext._gui,
+                                                         {_impl->_guiWidth, _impl->_guiHeight});
+  if (!size) return;
+
+  // Before set_parent the cached CLAP size determines the initial frame.
+  // Once attached, viewDidLayoutSubviews follows the host's actual bounds,
+  // which can arrive before or after this notification.
+  const BOOL attached = _impl->_guiShown;
+  if (!attached && (size->width != _impl->_guiWidth || size->height != _impl->_guiHeight) &&
+      ![self _setAdjustedGUISize:size->width height:size->height])
+    return;
+
+  ClapAUv3ViewController *vc = _factoryViewController;
+  if (!CGSizeEqualToSize(vc.preferredContentSize, CGSizeMake(size->width, size->height)))
+    [vc _publishSizeWidth:size->width height:size->height resizeView:!attached];
+}
+#endif
 
 // --- Bypass ---
 
@@ -3194,13 +3265,13 @@ static BOOL clapAUv3FourCC(id value, OSType *outCode)
 
   _guiPrepared = YES;
   AUV3LOG("GUI created, size=%ux%u", w, h);
-  if (w > 0 && h > 0) [self _publishSizeWidth:w height:h];
+  if (w > 0 && h > 0) [self _publishSizeWidth:w height:h resizeView:YES];
   return YES;
 }
 
-// Tell the host how big the plugin wants to be. Also called by the audio unit
-// when the plugin itself requests a resize.
-- (void)_publishSizeWidth:(uint32_t)width height:(uint32_t)height
+/// Publish the editor preference. Only resize the view when the host does
+/// not already own its frame or when the plugin itself requests a resize.
+- (void)_publishSizeWidth:(uint32_t)width height:(uint32_t)height resizeView:(BOOL)resizeView
 {
   // CGRectMake / CGSizeMake work identically on macOS and iOS;
   // NSMakeRect / NSMakeSize are AppKit-only.
@@ -3211,7 +3282,7 @@ static BOOL clapAUv3FourCC(id value, OSType *outCode)
   // loadView applies the size when it builds the view.
   if (!self.isViewLoaded) return;
 
-  self.view.frame = CGRectMake(0, 0, width, height);
+  if (resizeView) self.view.frame = CGRectMake(0, 0, width, height);
 
   // Explicit KVO notifications — required for the remote proxy to
   // forward preferredContentSize changes across the XPC boundary

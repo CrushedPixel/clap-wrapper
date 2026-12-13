@@ -78,6 +78,19 @@ the wrapper offers those bounds through `adjust_size` and `set_size` before
 calling `set_parent`. The plugin should handle later size changes as the
 host lays out its view.
 
+On iOS, the wrapper implements [`supportedViewConfigurations`](https://developer.apple.com/documentation/audiotoolbox/auaudiounit/supportedviewconfigurations%28_%3A%29)
+and `selectViewConfiguration`. A host such as GarageBand can offer compact
+and full-screen frames. The wrapper reports every frame that can contain
+the editor, with or without the host's own controls. The host decides
+which modes to offer and when to switch between them.
+
+For a fixed editor, the wrapper checks the current size. For a resizable
+editor, implement `gui->adjust_size()` to return a usable size in whole
+points for each proposal. A host dimension of zero is unconstrained.
+If the editor needs more room than the host offers, return a size that
+respects the editor's minimum dimensions or return `false`. The wrapper
+then leaves that proposal out of the supported set.
+
 **5. AU identity must be given in CMake.**
 On macOS the wrapper builds a small helper tool that opens your CLAP and
 reads the AUv2/AUv3 identity out of it. That helper is a macOS binary and
