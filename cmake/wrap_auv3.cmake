@@ -30,7 +30,7 @@ function(target_add_auv3_wrapper)
             MACOS_EMBEDDED_CLAP_LOCATION
             MACOSX_EMBEDDED_CLAP_LOCATION
             )
-    cmake_parse_arguments(AUV3 "" "${oneValueArgs}" "" ${ARGN})
+    cmake_parse_arguments(AUV3 "IOS_MAIN_QUEUE" "${oneValueArgs}" "" ${ARGN})
 
     if (NOT DEFINED AUV3_MACOS_EMBEDDED_CLAP_LOCATION AND DEFINED AUV3_MACOSX_EMBEDDED_CLAP_LOCATION)
         set(AUV3_MACOS_EMBEDDED_CLAP_LOCATION ${AUV3_MACOSX_EMBEDDED_CLAP_LOCATION})
@@ -366,6 +366,10 @@ function(target_add_auv3_wrapper)
         target_link_libraries(${AUV3_TARGET}-clap-wrapper-auv3-lib INTERFACE clap-wrapper-extensions clap-wrapper-shared-detail clap-wrapper-compile-options)
         if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
             # The containing app and the extension both compile the audio unit.
+            if (AUV3_IOS_MAIN_QUEUE)
+                target_compile_definitions(${AUV3_TARGET}-clap-wrapper-auv3-lib INTERFACE
+                        CLAP_WRAPPER_AUV3_MAIN_QUEUE=1)
+            endif()
             if (NOT DEFINED CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT)
                 set(CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT 0)
             endif()
