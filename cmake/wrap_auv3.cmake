@@ -30,7 +30,7 @@ function(target_add_auv3_wrapper)
             MACOS_EMBEDDED_CLAP_LOCATION
             MACOSX_EMBEDDED_CLAP_LOCATION
             )
-    cmake_parse_arguments(AUV3 "" "${oneValueArgs}" "" ${ARGN})
+    cmake_parse_arguments(AUV3 "IOS_MAIN_QUEUE" "${oneValueArgs}" "" ${ARGN})
 
     if (NOT DEFINED AUV3_MACOS_EMBEDDED_CLAP_LOCATION AND DEFINED AUV3_MACOSX_EMBEDDED_CLAP_LOCATION)
         set(AUV3_MACOS_EMBEDDED_CLAP_LOCATION ${AUV3_MACOSX_EMBEDDED_CLAP_LOCATION})
@@ -358,6 +358,11 @@ function(target_add_auv3_wrapper)
         target_include_directories(${AUV3_TARGET}-clap-wrapper-auv3-lib INTERFACE "${bhtgoutdir}" "${CLAP_WRAPPER_CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${AUV3_TARGET}-clap-wrapper-auv3-lib INTERFACE clap)
         target_link_libraries(${AUV3_TARGET}-clap-wrapper-auv3-lib INTERFACE clap-wrapper-extensions clap-wrapper-shared-detail clap-wrapper-compile-options)
+        if (CMAKE_SYSTEM_NAME STREQUAL "iOS" AND AUV3_IOS_MAIN_QUEUE)
+            # The extension and its containing app both compile the AU implementation.
+            target_compile_definitions(${AUV3_TARGET}-clap-wrapper-auv3-lib INTERFACE
+                    CLAP_WRAPPER_AUV3_MAIN_QUEUE=1)
+        endif()
     endif ()
 
     set_target_properties(${AUV3_TARGET} PROPERTIES

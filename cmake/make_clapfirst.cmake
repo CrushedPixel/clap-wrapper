@@ -68,7 +68,7 @@ function(make_clapfirst_plugins)
             STANDALONE_CONFIGURATIONS # standalone configuration. This is a list of target names and clap ids
             STANDALONE_URL_SCHEMES # url schemes a link opens every standalone with (URL_SCHEMES)
     )
-    cmake_parse_arguments(C1ST "" "${oneValueArgs}" "${multiValueArgs}" ${ARGN} )
+    cmake_parse_arguments(C1ST "AUV3_IOS_MAIN_QUEUE" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
     if (DEFINED C1ST_COPY_AFTER_BUILD)
         set(CLAP_WRAPPER_COPY_AFTER_BUILD ${C1ST_COPY_AFTER_BUILD})
@@ -245,6 +245,9 @@ function(make_clapfirst_plugins)
         # CFBundle-based self-resolution of an MH_EXECUTE binary at runtime.
         target_compile_definitions(${AUV3_TARGET} PRIVATE STATICALLY_LINKED_CLAP_ENTRY=1)
         set(_c1st_auv3_extra_args "")
+        if (C1ST_AUV3_IOS_MAIN_QUEUE)
+            list(APPEND _c1st_auv3_extra_args IOS_MAIN_QUEUE)
+        endif()
         if (DEFINED C1ST_AUV3_ENTITLEMENTS)
             list(APPEND _c1st_auv3_extra_args ENTITLEMENTS "${C1ST_AUV3_ENTITLEMENTS}")
         endif()
