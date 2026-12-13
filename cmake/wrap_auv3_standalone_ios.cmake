@@ -289,10 +289,6 @@ function(target_add_auv3_standalone_ios_wrapper)
     # ID via PlistBuddy; we stopped doing that and instead require the
     # caller to choose `<host-id>.auv3` up front.
     #
-    # Embedding is a copy + re-sign of the HOST (its nested-code hash
-    # changes when we add the appex). The appex itself keeps the signature
-    # Xcode produced. Re-signing uses Xcode's EXPANDED_CODE_SIGN_IDENTITY
-    # env var so device builds get the dev cert and simulator builds fall
-    # back to ad-hoc.
+    # Xcode signs the app after embedding its extension.
     target_embed_auv3_appex(TARGET ${AUSAIOS_TARGET} AUV3_TARGET ${AUSAIOS_AUV3_TARGET})
 endfunction()

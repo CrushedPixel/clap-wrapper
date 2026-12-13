@@ -7,7 +7,7 @@
     <key>CFBundleExecutable</key>
     <string>@AUSAIOS_OUTPUT_NAME@</string>
     <key>CFBundleIdentifier</key>
-    <string>@AUSAIOS_BUNDLE_IDENTIFIER@</string>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
@@ -24,11 +24,6 @@
     <true/>
     <key>MinimumOSVersion</key>
     <string>@AUSAIOS_IOS_DEPLOYMENT_TARGET@</string>
-    <key>UIDeviceFamily</key>
-    <array>
-        <integer>1</integer>
-        <integer>2</integer>
-    </array>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>

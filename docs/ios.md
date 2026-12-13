@@ -189,8 +189,16 @@ Optional knobs: `CUSTOM_INFO_PLIST_TEMPLATE` to supply your own
 `Info.plist.in`, `EXTRA_INFO_PLIST_ENTRIES` for one-off plist keys,
 `APP_ICON_NAME` if your icon set is not called `AppIcon`.
 
-The host embeds the appex into `PlugIns/` and re-signs itself after
-build.
+Xcode's **Embed App Extensions** phase copies the extension into `PlugIns/`
+before Xcode signs the containing app. If you use separate CMake projects,
+make sure Xcode can see the extension target in the app's project or a
+subproject. See [CMake's embedding rules](https://cmake.org/cmake/help/latest/prop_tgt/XCODE_EMBED_type.html).
+
+The default plist templates use each target's `PRODUCT_BUNDLE_IDENTIFIER`
+and `TARGETED_DEVICE_FAMILY` settings. Keep the bundle ID suffix and device
+families consistent when changing signing settings in Xcode. The iOS
+extension template tags `aufx` and `aumf` as `Effects` and other types as
+`Synth`.
 
 ## Running
 
@@ -250,7 +258,7 @@ still installed and still works normally in external hosts.
 | Configure fails "AUv3 requires the Xcode generator" | Not using `-G Xcode` |
 | Plugin registers as "errr" | AU identity not passed to CMake |
 | Appex fails to install on device (OSStatus -3000) | Appex bundle ID is not `<host-id>.auv3`, or team mismatch |
-| "no code-sign identity for a device build" | Set `DEVELOPMENT_TEAM` or build for the simulator |
+| Device signing fails | Select the same development team for the app and extension or build for the simulator |
 | Host shows "Factory class ... is not linked" | Host target missing the entry source / impl library, or AU codes differ between host and appex |
 | Plugin appears on iPhone but not on iPad | Device family mismatch; both bundles must be `1,2` |
 | GUI stays empty | Plugin does not implement the `CLAP_WINDOW_API_UIKIT` window API |

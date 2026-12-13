@@ -195,6 +195,12 @@ function(target_add_auv3_wrapper)
             set(AUV3_BUNDLE_IDENTIFIER "org.cleveraudio.wrapper.${_ios_repout}.auv3")
         endif()
 
+        if(AUV3_INSTRUMENT_TYPE STREQUAL "aufx" OR AUV3_INSTRUMENT_TYPE STREQUAL "aumf")
+            set(AUV3_TAG "Effects")
+        else()
+            set(AUV3_TAG "Synth")
+        endif()
+
         configure_file(
             "${CLAP_WRAPPER_CMAKE_CURRENT_SOURCE_DIR}/src/detail/auv3/templates/auv3_ios_Info.plist.in"
             "${bhtgoutdir}/auv3_Info.plist"
@@ -580,17 +586,11 @@ function(target_embed_auv3_appex)
     set(_appex_name "$<TARGET_PROPERTY:${EMB_AUV3_TARGET},OUTPUT_NAME>.appex")
 
     if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
-        # iOS needs the host re-signed once the appex is in (see the script)
-        add_custom_command(TARGET ${EMB_TARGET} POST_BUILD
-                COMMAND "${CLAP_WRAPPER_CMAKE_CURRENT_SOURCE_DIR}/cmake/ios_embed_appex.sh"
-                    "${_appex_src}"
-                    "$<TARGET_BUNDLE_DIR:${EMB_TARGET}>/PlugIns/${_appex_name}"
-                    "$<TARGET_BUNDLE_DIR:${EMB_TARGET}>"
-                COMMENT "Embedding ${EMB_AUV3_TARGET}.appex into ${EMB_TARGET}")
+        # Let Xcode embed the signed extension before it signs the app.
+        set_property(TARGET ${EMB_TARGET} APPEND PROPERTY XCODE_EMBED_APP_EXTENSIONS ${EMB_AUV3_TARGET})
     else()
         # The appex keeps the signature wrap_auv3.cmake gave it. -H follows the
-        # link an Archive build makes of the appex's products path (see
-        # ios_embed_appex.sh) instead of copying the link itself.
+        # link an Archive build makes of the appex's products path.
         set(_appex_dst "$<TARGET_BUNDLE_DIR:${EMB_TARGET}>/Contents/PlugIns/${_appex_name}")
         add_custom_command(TARGET ${EMB_TARGET} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:${EMB_TARGET}>/Contents/PlugIns"
