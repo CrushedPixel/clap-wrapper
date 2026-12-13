@@ -302,9 +302,10 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
 
     auto plugin = _plugin;
     auto *flag = &_requestUICallback;
+    auto *processing = &_initialized;  // true between start_processing/stop_processing
+    auto *self = this;
     // The timer can outlive its owner when an XPC worker releases the unit.
     __weak ClapAUv3AudioUnit *owner = _audioUnit;
-    auto *self = this;
     dispatch_source_set_event_handler(_idleTimer, ^{
       __attribute__((objc_precise_lifetime)) ClapAUv3AudioUnit *unit = owner;
       if (!unit) return;
@@ -345,7 +346,7 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
       // Do NOT call on_main_thread() while the plugin is processing.
       // JUCE's on_main_thread() acquires locks that process() also needs —
       // calling both concurrently (main thread vs render thread) deadlocks.
-      if (self->_initialized.load()) return;
+      if (processing->load()) return;
 
       // Service request_callback
       if (flag->exchange(false))
