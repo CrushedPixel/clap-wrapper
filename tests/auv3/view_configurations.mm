@@ -45,6 +45,19 @@ int main()
     gui.adjust_size = [](const clap_plugin_t *, uint32_t *, uint32_t *) { return true; };
     expect(supportedViewConfigurations(modes, &plugin, &gui, current).count == modes.count,
            "both controller modes and both GarageBand sizes");
+    // Restrict advertised sizes independently of the editor's live resize range.
+    auto *expanded = supportedViewConfigurations(modes, &plugin, &gui, current, true, 256);
+    expect([expanded isEqualToIndexSet:[NSIndexSet indexSetWithIndex:1]], "only the expanded frame");
+    expect(supportedViewConfigurations(@[ modes[0] ], &plugin, &gui, current, true, 256).count == 0,
+           "a compact-only query does not advertise a compact view");
+    expect(sizeForViewConfiguration(modes[0], &plugin, &gui, current).has_value(),
+           "the DAW can still assign a short frame");
+    NSArray *tablet = @[ view(1024, 600), view(1024, 350), view(1024, 600, YES), view(0, 0) ];
+    auto *large = supportedViewConfigurations(tablet, &plugin, &gui, {1024, 900}, true, 256);
+    expect(large.count == 2 && [large containsIndex:0] && [large containsIndex:2],
+           "concrete full-size modes precede wildcards and smaller tablet modes");
+    expect(supportedViewConfigurations(@[ view(0, 315) ], &plugin, &gui, current, true, 256).count == 1,
+           "unconstrained width remains usable");
     auto size = sizeForViewConfiguration(view(0, 315.5), &plugin, &gui, current);
     expect(size && size->width == 640 && size->height == 315, "wildcard width and fractional height");
     size = sizeForViewConfiguration(view(667, 0), &plugin, &gui, current);
@@ -67,6 +80,8 @@ int main()
     gui.adjust_size = [](const clap_plugin_t *, uint32_t *, uint32_t *) { return false; };
     expect(supportedViewConfigurations(modes, &plugin, &gui, current).count == 0,
            "editor refuses all sizes");
+    expect(supportedViewConfigurations(modes, &plugin, &gui, current, true, 256).count == 0,
+           "largest mode must also fit");
   }
   return EXIT_SUCCESS;
 }

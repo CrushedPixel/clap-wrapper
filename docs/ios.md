@@ -91,6 +91,13 @@ If the editor needs more room than the host offers, return a size that
 respects the editor's minimum dimensions or return `false`. The wrapper
 then leaves that proposal out of the supported set.
 
+Two optional CMake settings control which iOS presentations are advertised.
+`CLAP_WRAPPER_AUV3_LARGEST_VIEW_ONLY=ON` keeps the supported frames with
+the largest area and prefers explicit dimensions over wildcards.
+`CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT` excludes offers shorter than the given
+number of points. A zero host height remains unconstrained. The defaults
+are `OFF` and `0`. These settings leave live resizing under UIKit's control.
+
 **5. AU identity must be given in CMake.**
 On macOS the wrapper builds a small helper tool that opens your CLAP and
 reads the AUv2/AUv3 identity out of it. That helper is a macOS binary and

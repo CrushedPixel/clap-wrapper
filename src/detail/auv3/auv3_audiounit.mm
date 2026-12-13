@@ -2830,7 +2830,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 }
 
 #if TARGET_OS_IOS
-/// Advertise every host presentation that can contain the embedded CLAP editor.
+/// Advertise the host presentations that fit the editor and its presentation policy.
 - (NSIndexSet *)supportedViewConfigurations:(NSArray<AUAudioUnitViewConfiguration *> *)configurations
 {
   if (!configurations.count || !self.providesUserInterface) return [NSIndexSet indexSet];
@@ -2851,9 +2851,10 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   if (![_factoryViewController _ensureGUIPrepared]) return [NSIndexSet indexSet];
 
   auto mainGuard = _impl->_plugin->AlwaysMainThread();
-  return Clap::AUv3::supportedViewConfigurations(configurations, _impl->_plugin->_plugin,
-                                                 _impl->_plugin->_ext._gui,
-                                                 {_impl->_guiWidth, _impl->_guiHeight});
+  return Clap::AUv3::supportedViewConfigurations(
+      configurations, _impl->_plugin->_plugin, _impl->_plugin->_ext._gui,
+      {_impl->_guiWidth, _impl->_guiHeight}, CLAP_WRAPPER_AUV3_LARGEST_VIEW_ONLY,
+      CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT);
 }
 
 /// Publish the selected size even if the system has already attached the remote view.

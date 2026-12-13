@@ -3,6 +3,7 @@
 #include <clap/ext/gui.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 #include <optional>
+#include <utility>
 
 namespace Clap::AUv3
 {
@@ -42,14 +43,35 @@ inline std::optional<EditorSize> sizeForViewConfiguration(AUAudioUnitViewConfigu
   return size;
 }
 
-/// Preserve the original host indices, including repeated sizes.
+/// Filter the host's proposals without constraining subsequent UIKit layout.
 inline NSIndexSet *supportedViewConfigurations(NSArray<AUAudioUnitViewConfiguration *> *configs,
                                                const clap_plugin_t *plugin, const clap_plugin_gui_t *gui,
-                                               EditorSize current)
+                                               EditorSize current, bool largestOnly = false,
+                                               uint32_t minimumHeight = 0)
 {
-  return [configs
-      indexesOfObjectsPassingTest:^BOOL(AUAudioUnitViewConfiguration *config, NSUInteger, BOOL *) {
-        return sizeForViewConfiguration(config, plugin, gui, current).has_value();
-      }];
+  NSMutableIndexSet *supported = [NSMutableIndexSet indexSet];
+  std::pair<bool, CGFloat> largest{};
+  for (NSUInteger index = 0; index < configs.count; ++index)
+  {
+    auto *config = configs[index];
+    if (config.height != 0 && config.height < minimumHeight) continue;
+    const auto size = sizeForViewConfiguration(config, plugin, gui, current);
+    if (!size) continue;
+
+    if (largestOnly)
+    {
+      // Prefer explicit frames over wildcard proposals. A wildcard based on
+      // the previous viewport must not displace a concrete full-screen size.
+      const auto width = config.width != 0 ? config.width : size->width;
+      const auto height = config.height != 0 ? config.height : size->height;
+      const auto rank = std::make_pair(config.width != 0 && config.height != 0, width * height);
+      if (rank < largest) continue;
+      if (rank > largest) [supported removeAllIndexes];
+      largest = rank;
+    }
+    // Equal-size modes can differ in the host's own control surface.
+    [supported addIndex:index];
+  }
+  return supported;
 }
 }  // namespace Clap::AUv3
