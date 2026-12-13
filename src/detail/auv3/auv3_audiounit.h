@@ -65,7 +65,8 @@
 - (BOOL)prepareGUIAndReturnWidth:(uint32_t *)outWidth height:(uint32_t *)outHeight;
 
 // Called by the view controller once the view has a window: embeds the
-// already-created CLAP GUI and shows it. Returns NO if the GUI wasn't prepared.
+// already-created CLAP GUI and shows it. Attachment requires a prepared
+// editor and a successful set_parent. The show result is advisory.
 // parentView is an NSView on macOS and a UIView on iOS (see auv3_platform.h).
 - (BOOL)parentGUIInView:(CLAPWRAP_ViewClass *)parentView;
 
