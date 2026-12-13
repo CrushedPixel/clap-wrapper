@@ -9,6 +9,26 @@ UI) that you can ship.
 VST3, AUv2, AAX and the RtAudio standalone do not exist on iOS. Do not put
 them into `PLUGIN_FORMATS`.
 
+## Host presets
+
+The iOS AUv3 exposes factory presets to the host when a CLAP implements both
+preset discovery and preset loading. Mark factory content with
+`CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT`. The wrapper numbers the completed
+factory bank from zero in discovery index order. Keep load keys in stable sort
+order across releases, for example by appending zero-padded numeric keys.
+
+Plugins with CLAP state can use AudioToolbox's built-in user preset store.
+The host provides the save, overwrite and delete controls. Negative preset
+numbers select stored sounds. With `clap.state-context`, `fullState` uses the
+preset context and `fullStateForDocument` uses the project context. Both use
+ordinary CLAP state when the context extension is absent. Document recall
+restores the saved state directly, even if a preset has since been deleted.
+
+Run the `check-auv3-presets` target in a macOS tests build to exercise factory
+numbering and state dispatch. In an iOS host, select a factory preset before
+opening the editor, save an edited sound, then recall it in a fresh instance.
+Save a project with further edits and confirm they survive deleting the preset.
+
 ## Requirements
 
 - macOS with Xcode (a real Xcode install, not just command line tools)
