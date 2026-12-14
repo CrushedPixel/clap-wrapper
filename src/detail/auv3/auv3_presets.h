@@ -3,18 +3,40 @@
 #import <AudioToolbox/AudioToolbox.h>
 #include "detail/clap/preset_discovery.h"
 #include <clap/ext/state-context.h>
-#include <algorithm>
 
 namespace Clap::AUv3
 {
-/// Builds the immutable factory bank from a completed CLAP discovery snapshot.
-inline std::vector<PresetEntry> factoryBank(std::vector<PresetEntry> entries)
+/// Bind synchronous callbacks to the initiating plugin on this thread.
+/// Other instances and concurrent project saves must retain their own contexts.
+struct PresetOperation
 {
-  entries.erase(std::remove_if(entries.begin(), entries.end(),
-                               [](const PresetEntry &entry) { return !entry.isFactoryContent(); }),
-                entries.end());
-  return entries;
-}
+  /// Operation that was interrupted by a nested AU call.
+  PresetOperation *previous = current;
+  /// Plugin whose state is being read or replaced.
+  const clap_plugin_t *plugin;
+  /// True only while AudioToolbox asks for a reusable user preset.
+  bool saving;
+  /// Slot identified by CLAP loaded() while the restore is in progress.
+  AUAudioUnitPreset *reported = nil;
+  /// Innermost operation on the current thread.
+  inline static thread_local PresetOperation *current = nullptr;
+
+  /// Limit the scope to the synchronous AU or CLAP call.
+  explicit PresetOperation(const clap_plugin_t *plugin, bool saving = false)
+      : plugin(plugin), saving(saving)
+  {
+    current = this;
+  }
+
+  /// Restore any outer operation before sending host notifications.
+  ~PresetOperation() { current = previous; }
+
+  /// Only the active instance can claim the callback.
+  static PresetOperation *forPlugin(const clap_plugin_t *plugin)
+  {
+    return current && current->plugin == plugin ? current : nullptr;
+  }
+};
 
 /// AUAudioUnitPreset is mutable and does not implement NSCopying.
 inline AUAudioUnitPreset *copyPreset(AUAudioUnitPreset *source)
@@ -27,10 +49,10 @@ inline AUAudioUnitPreset *copyPreset(AUAudioUnitPreset *source)
 }
 
 /// Converts a bank slot into a host-facing preset without exposing file paths.
-inline AUAudioUnitPreset *factoryPreset(const std::vector<PresetEntry> &bank, NSInteger number)
+inline AUAudioUnitPreset *factoryPreset(const PresetEntry &entry, NSInteger number)
 {
-  if (number < 0 || static_cast<size_t>(number) >= bank.size()) return nil;
-  auto name = [NSString stringWithUTF8String:bank[number].displayName().c_str()];
+  if (number < 0 || !entry.isFactoryContent()) return nil;
+  auto name = [NSString stringWithUTF8String:entry.displayName().c_str()];
   if (!name) return nil;
   auto preset = [AUAudioUnitPreset new];
   preset.number = number;

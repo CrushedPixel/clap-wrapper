@@ -11,21 +11,28 @@ them into `PLUGIN_FORMATS`.
 
 ## Host presets
 
-The iOS AUv3 exposes factory presets to the host when a CLAP implements both
-preset discovery and preset loading. Mark factory content with
-`CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT`. The wrapper numbers the completed
-factory bank from zero in discovery index order. Keep load keys in stable sort
-order across releases, for example by appending zero-padded numeric keys.
+The iOS and macOS AUv3 wrappers expose factory presets when a CLAP plugin
+implements both preset discovery and preset loading. Mark factory content with
+`CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT`. Factory numbers match the original
+CLAP index positions used by AUv2. Filtering out non-factory entries can
+leave gaps. Keep load keys in stable sort order across releases, for
+example by appending zero-padded numeric keys.
 
-Plugins with CLAP state can use AudioToolbox's built-in user preset store.
-The host provides the save, overwrite and delete controls. Negative preset
-numbers select stored sounds. With `clap.state-context`, `fullState` uses the
-preset context and `fullStateForDocument` uses the project context. Both use
-ordinary CLAP state when the context extension is absent. Document recall
-restores the saved state directly, even if a preset has since been deleted.
+On iOS 13 and macOS 10.15 or newer, AudioToolbox stores user presets for
+plugins with CLAP state. The host supplies the save, overwrite and delete
+controls. Negative numbers select saved sounds. File-based CLAP entries
+must be accessible inside the extension sandbox.
 
-Run the `check-auv3-presets` target in a macOS tests build to exercise factory
-numbering and state dispatch. In an iOS host, select a factory preset before
+Both `fullState` and `fullStateForDocument` preserve project data. Only an
+explicit AudioToolbox user save and a negative-number recall request the
+preset context. Without `clap.state-context` the wrapper uses ordinary CLAP
+state. Loading a project restores its bytes directly, even if the source
+preset was deleted. A plugin can identify the restored factory slot by
+calling `loaded()` during the restore. A subsequent explicit host selection
+loads that preset again.
+
+In a macOS tests build, build `auv3-tests` and run `ctest -R auv3-preset`
+to check discovery, selection notifications and state dispatch. In an iOS host, select a factory preset before
 opening the editor, save an edited sound, then recall it in a fresh instance.
 Save a project with further edits and confirm they survive deleting the preset.
 
@@ -97,13 +104,26 @@ The host sets the bounds of the embedded editor. For a resizable plugin,
 the wrapper offers those bounds through `adjust_size` and `set_size` before
 calling `set_parent`. Once parenting succeeds, the wrapper treats the editor
 as attached even if `show` returns false. The plugin should handle later
-size changes as the host lays out its view.
+size changes as the host lays out its view. A plugin resize request updates
+the preferred size. UIKit keeps the host frame until the host changes it.
+
+Run `sh tests/auv3/ios/run.sh` with `CLAP_SDK_ROOT` set and a simulator
+booted to check UIKit attachment and resize requests.
 
 On iOS, the wrapper implements [`supportedViewConfigurations`](https://developer.apple.com/documentation/audiotoolbox/auaudiounit/supportedviewconfigurations%28_%3A%29)
 and `selectViewConfiguration`. A host such as GarageBand can offer compact
 and full-screen frames. The wrapper reports every frame that can contain
 the editor, with or without the host's own controls. The host decides
-which modes to offer and when to switch between them.
+which modes to offer and when to switch between them. An unsupported
+selection falls back to the largest proposal. A selection made before
+the GUI exists is applied when it is prepared.
+
+By default, a worker query returns the documented empty set (largest
+presentation) and a worker selection is applied asynchronously on main.
+For builds with main-queue delivery enabled, workers wait for the full
+GUI query and selection on main. The host must keep that queue available.
+Run `sh tests/auv3/ios/run.sh` with a booted simulator and `CLAP_SDK_ROOT`
+set to exercise UIKit negotiation and worker calls.
 
 For a fixed editor, the wrapper checks the current size. For a resizable
 editor, implement `gui->adjust_size()` to return a usable size in whole
@@ -244,8 +264,8 @@ install path on the target or in the CMake project takes precedence.
 The default plist templates use each target's `PRODUCT_BUNDLE_IDENTIFIER`
 and `TARGETED_DEVICE_FAMILY` settings. Keep the bundle ID suffix and device
 families consistent when changing signing settings in Xcode. The iOS
-extension template tags `aufx` and `aumf` as `Effects` and other types as
-`Synth`.
+extension template uses the product name for the component description. It
+tags `aufx` and `aumf` as `Effects`, `aumi` as `MIDI`, and other types as `Synth`.
 
 ### Optional main-queue callbacks
 

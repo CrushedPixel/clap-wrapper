@@ -1,0 +1,46 @@
+#include "application.h"
+
+/// Build a proposal with no host keyboard.
+static AUAudioUnitViewConfiguration *proposal(CGFloat w, CGFloat h)
+{
+  return [[AUAudioUnitViewConfiguration alloc] initWithWidth:w height:h hostHasController:NO];
+}
+
+/// Exercise selection before creation, fallback and negotiation off the UI thread.
+static void runTest(ClapAUv3ViewController *view, UIWindow *window)
+{
+  auto unit = view.audioUnit;
+  auto small = proposal(335, 170);
+  auto large = proposal(380, 250);
+  [unit selectViewConfiguration:small];
+  expect(!view.isViewLoaded && width == 0, "selection created the editor");
+  expect(CGSizeEqualToSize(view.preferredContentSize, CGSizeMake(335, 170)),
+         "early selection was lost");
+  expect(width == 335 && height == 170, "initial CLAP size was not committed");
+  expect([unit supportedViewConfigurations:@[large, small]].count == 2, "missing proposal");
+  [unit selectViewConfiguration:proposal(211, 111)];
+  expect(width == 380 && height == 250, "unadvertised selection did not fall back");
+  acceptParent = true;
+  [window.rootViewController.view addSubview:view.view];
+  [view viewDidAppear:NO];
+  const CGRect frame = view.view.frame;
+  [unit selectViewConfiguration:small];
+  expect(CGRectEqualToRect(frame, view.view.frame), "selection rewrote the attached frame");
+
+  // Wait on main to detect any synchronous dispatch from the default worker path.
+  auto done = dispatch_semaphore_create(0);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+    expect(![unit supportedViewConfigurations:@[small, large]].count, "worker fallback");
+    [unit selectViewConfiguration:small];
+    dispatch_semaphore_signal(done);
+  });
+  expect(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0,
+         "worker waited for main");
+  dispatch_async(dispatch_get_main_queue(), ^{
+    expect(CGSizeEqualToSize(view.preferredContentSize, CGSizeMake(380, 250)),
+           "empty response did not select largest");
+    expect(CGRectEqualToRect(frame, view.view.frame), "worker resize changed host frame");
+    puts("PASS early selection, fallback, attached layout and worker calls");
+    exit(0);
+  });
+}

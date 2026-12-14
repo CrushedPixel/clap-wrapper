@@ -1,5 +1,9 @@
 
 function(target_add_auv3_wrapper)
+    set(options
+            IOS_MAIN_QUEUE  # iOS only. Serialize AUv3 state and lifecycle calls on main
+                            # and allow CLAP main-thread callbacks during playback.
+    )
     set(oneValueArgs
             TARGET
             OUTPUT_NAME
@@ -30,7 +34,11 @@ function(target_add_auv3_wrapper)
             MACOS_EMBEDDED_CLAP_LOCATION
             MACOSX_EMBEDDED_CLAP_LOCATION
             )
-    cmake_parse_arguments(AUV3 "IOS_MAIN_QUEUE" "${oneValueArgs}" "" ${ARGN})
+    cmake_parse_arguments(AUV3 "${options}" "${oneValueArgs}" "" ${ARGN})
+
+    if (AUV3_IOS_MAIN_QUEUE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        message(WARNING "Ignoring IOS_MAIN_QUEUE for ${AUV3_TARGET}. Main-queue delivery is available only on iOS.")
+    endif()
 
     if (NOT DEFINED AUV3_MACOS_EMBEDDED_CLAP_LOCATION AND DEFINED AUV3_MACOSX_EMBEDDED_CLAP_LOCATION)
         set(AUV3_MACOS_EMBEDDED_CLAP_LOCATION ${AUV3_MACOSX_EMBEDDED_CLAP_LOCATION})
@@ -183,20 +191,10 @@ function(target_add_auv3_wrapper)
             set(AUV3_IOS_DEPLOYMENT_TARGET "15.0")
         endif()
 
-        # The template below bakes the bundle identifier in at configure
-        # time, so the empty-identifier fallback must be resolved HERE —
-        # the shared fallback further down runs after this configure_file
-        # and would leave an empty CFBundleIdentifier in the plist while
-        # PRODUCT_BUNDLE_IDENTIFIER gets the generated default (a mismatch
-        # installd/pluginkit reject).
-        if ("${AUV3_BUNDLE_IDENTIFIER}" STREQUAL "")
-            string(MAKE_C_IDENTIFIER ${AUV3_OUTPUT_NAME} _ios_outidentifier)
-            string(REPLACE "_" "-" _ios_repout ${_ios_outidentifier})
-            set(AUV3_BUNDLE_IDENTIFIER "org.cleveraudio.wrapper.${_ios_repout}.auv3")
-        endif()
-
         if(AUV3_INSTRUMENT_TYPE STREQUAL "aufx" OR AUV3_INSTRUMENT_TYPE STREQUAL "aumf")
             set(AUV3_TAG "Effects")
+        elseif(AUV3_INSTRUMENT_TYPE STREQUAL "aumi")
+            set(AUV3_TAG "MIDI")
         else()
             set(AUV3_TAG "Synth")
         endif()

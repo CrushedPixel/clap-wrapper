@@ -3,13 +3,13 @@
 #pragma clang diagnostic ignored "-Wlanguage-extension-token"
 
 #import "auv3_audiounit.h"
-#if TARGET_OS_IOS
+#if TARGET_OS_IPHONE && !TARGET_OS_TV && !TARGET_OS_WATCH
 #include "auv3_view_configuration_ios.h"
-#include "auv3_presets_ios.h"
 #endif
 #include "auv3_parameters.h"
 #include "auv3_channellayout.h"
 #include "process.h"
+#include "auv3_presets.h"
 
 #include "clap_proxy.h"
 #include "detail/clap/fsutil.h"
@@ -53,10 +53,8 @@ static thread_local bool s_suppressParamObserverEcho = false;
 
 // Forward-declare private methods used by C++ code before the @implementation
 @interface ClapAUv3AudioUnit ()
-#if TARGET_OS_IOS
 /// Records a successful selection without asking the plugin to load it again.
 - (void)_publishPreset:(AUAudioUnitPreset *)preset;
-#endif
 - (void)_replaceParameterTree;
 - (void)_notifyParameterValuesChanged;
 - (void)_wireParameterObserver;
@@ -98,9 +96,7 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
 
   ~AUv3ImplDetail() override
   {
-#if TARGET_OS_IOS
     if (_presetIndex) _presetIndex->removeCompletionListener(_presetListener);
-#endif
     AUV3LOG("~AUv3ImplDetail: destructor entered (plugin=%{public}s)", _plugin ? "valid" : "null");
     if (_plugin)
     {
@@ -118,17 +114,12 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
   std::unique_ptr<Clap::AUv3::ProcessAdapter> _processAdapter;
   const clap_plugin_descriptor_t *_desc = nullptr;
 
-#if TARGET_OS_IOS
   /// Shared asynchronous discovery for this descriptor.
   std::shared_ptr<Clap::PresetIndex> _presetIndex;
   /// Completion subscription removed before the instance is destroyed.
   uint64_t _presetListener = 0;
   /// Transfers discovery notification from the crawler to the main queue.
   std::atomic<bool> _bankChanged{false};
-  /// Protects initial publication to concurrent host queries.
-  std::once_flag _bankOnce;
-  /// Factory-only entries in stable CLAP index order.
-  std::vector<Clap::PresetEntry> _bank;
   /// State extensions owned by this plugin instance.
   Clap::AUv3::PresetState _presetState;
 
@@ -145,30 +136,27 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
       _presetListener = _presetIndex->addCompletionListener([this] { _bankChanged = true; });
   }
 
-  /// A host can ask just once at startup. Never number a partially sorted bank.
-  bool ensureBank()
-  {
-    if (!_presetIndex || !_presetIndex->waitUntilComplete(1000)) return false;
-    std::call_once(_bankOnce, [this] { _bank = Clap::AUv3::factoryBank(_presetIndex->presets()); });
-    return !_bank.empty();
-  }
-
-  /// Reflect a plugin-initiated selection in the AU host's menu.
+  /// Never wait for a crawl from inside a CLAP callback. A partial index has
+  /// no stable slot numbers until its final sort.
   void preset_loaded(uint32_t kind, const char *location, const char *key) override
   {
-    if (!ensureBank()) return;
-    for (size_t i = 0; i < _bank.size(); ++i)
+    if (!_presetIndex || !_presetIndex->isComplete()) return;
+    size_t index = 0;
+    Clap::PresetEntry entry;
+    if (!_presetIndex->indexOf(kind, location, key, index) || !_presetIndex->presetAt(index, entry))
+      return;
+
+    auto preset = Clap::AUv3::factoryPreset(entry, index);
+    if (!preset) return;
+    auto *operation = Clap::AUv3::PresetOperation::forPlugin(_presetState.plugin);
+    if (operation && !operation->saving)
     {
-      const auto &entry = _bank[i];
-      if (entry.locationKind == kind && entry.location == (location ? location : "") &&
-          entry.loadKey == (key ? key : ""))
-      {
-        [_audioUnit _publishPreset:Clap::AUv3::factoryPreset(_bank, i)];
-        return;
-      }
+      operation->reported = preset;
+      return;
     }
+    param_rescan(CLAP_PARAM_RESCAN_VALUES);
+    [_audioUnit _publishPreset:preset];
   }
-#endif
 
   // Render-block handshake. The render thread reaches the adapter ONLY
   // through _processAdapterLive; deallocateRenderResources unpublishes it
@@ -284,6 +272,8 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
   // parented (gui->set_parent) only once the view actually enters one.
   bool _guiCreated = false;
   bool _guiShown = false;
+  /// Report a rejected parent once per editor lifetime, even if UIKit retries.
+  bool _parentFailureLogged = false;
   uint32_t _guiWidth = 0;
   uint32_t _guiHeight = 0;
 
@@ -386,14 +376,12 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
       // run on the main thread, not the audio thread.
       self->fireTimers();
 
-#if TARGET_OS_IOS
       if (self->_bankChanged.exchange(false))
       {
         ClapAUv3AudioUnit *au = self->_audioUnit;
         [au willChangeValueForKey:@"factoryPresets"];
         [au didChangeValueForKey:@"factoryPresets"];
       }
-#endif
 
       // Tell the host that the state it last read is stale. Serviced even
       // while processing: no CLAP plugin call is made here.
@@ -891,6 +879,22 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
       {
         std::lock_guard<std::mutex> lock(_paramCacheMutex);
         for (auto &v : values) _paramValueCache[v.first] = v.second;
+      }
+
+      // AudioToolbox may return the last value written by setFullState:
+      // before consulting the value provider again. Reconcile those parameters
+      // before observers can query them in a currentPreset notification.
+      if (Clap::AUv3::PresetOperation::forPlugin(_presetState.plugin))
+      {
+        const bool suppress = s_suppressParamObserverEcho;
+        s_suppressParamObserverEcho = true;
+        for (const auto &[id, value] : values)
+        {
+          AUParameter *param = [_parameterTree parameterWithAddress:id];
+          if (param && param.value != (AUValue)value)
+            [param setValue:(AUValue)value originator:_parameterObserverToken];
+        }
+        s_suppressParamObserverEcho = suppress;
       }
 
       // Notify host that values changed
@@ -1433,7 +1437,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 // Private view controller methods used during editor size negotiation.
 @interface ClapAUv3ViewController (SizePublishing)
 - (BOOL)_ensureGUIPrepared;
-- (void)_publishSizeWidth:(uint32_t)width height:(uint32_t)height resizeView:(BOOL)resizeView;
+- (void)_publishSizeWidth:(uint32_t)width height:(uint32_t)height;
 @end
 
 // AUAudioUnitBus declares supportedChannelLayoutTags readonly, so a bus that
@@ -1456,13 +1460,19 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 @implementation ClapAUv3AudioUnit
 {
   std::unique_ptr<free_audio::auv3_wrapper::AUv3ImplDetail> _impl;
+#if TARGET_OS_IPHONE && !TARGET_OS_TV && !TARGET_OS_WATCH
+  /// Last host proposals, retained so an unsupported selection can use the largest.
+  NSArray<AUAudioUnitViewConfiguration *> *_viewProposals;
+  /// Original indices returned by the most recent query.
+  NSIndexSet *_supportedProposals;
+  /// Last requested presentation awaiting GUI preparation on the main queue.
+  AUAudioUnitViewConfiguration *_pendingView;
+#endif
   AUAudioUnitBusArray *_inputBusArray;
   AUAudioUnitBusArray *_outputBusArray;
   BOOL _renderResourcesAllocated;
-#if TARGET_OS_IOS
   /// Last successful host or plugin selection, independent of subsequent edits.
   AUAudioUnitPreset *_selectedPreset;
-#endif
 }
 
 - (instancetype)initWithComponentDescription:(AudioComponentDescription)componentDescription
@@ -1615,9 +1625,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 
     AUV3LOG("init: calling plugin->initialize()");
     _impl->_plugin->initialize();
-#if TARGET_OS_IOS
     _impl->setupPresets(_library);
-#endif
 
     // Cache the initial latency so the AUv3 host can read it from any thread.
     if (_impl->_plugin->_ext._latency)
@@ -2257,7 +2265,6 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   return YES;
 }
 
-#if TARGET_OS_IOS
 /// A rejected preset selection must not notify observers of a change.
 + (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key
 {
@@ -2265,24 +2272,51 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   return [super automaticallyNotifiesObserversForKey:key];
 }
 
-/// Exposes only factory content. AudioToolbox owns the separate user library.
+/// Return the completed factory list with the same slot numbers as AUv2.
+/// User content is omitted without renumbering subsequent factory entries.
 - (NSArray<AUAudioUnitPreset *> *)factoryPresets
 {
-  if (!_impl || !_impl->ensureBank()) return nil;
-  const auto &bank = _impl->_bank;
-  NSMutableArray *result = [NSMutableArray arrayWithCapacity:bank.size()];
-  for (size_t i = 0; i < bank.size(); ++i)
+  if (!_impl) return nil;
+  auto index = _impl->_presetIndex;
+  if (!index || !index->waitUntilComplete(1000)) return nil;
+  const auto entries = index->presets();
+  NSMutableArray *result = [NSMutableArray arrayWithCapacity:entries.size()];
+  for (size_t i = 0; i < entries.size(); ++i)
   {
-    auto preset = Clap::AUv3::factoryPreset(bank, i);
+    auto preset = Clap::AUv3::factoryPreset(entries[i], i);
     if (preset) [result addObject:preset];
   }
-  return result;
+  return result.count ? result : nil;
 }
 
-/// AudioToolbox implements userPresets, saving, overwriting and deletion.
+/// The base class manages the user library on systems that provide it.
 - (BOOL)supportsUserPresets
 {
-  return _impl && _impl->_presetState.state;
+  if (@available(macOS 10.15, iOS 13.0, *))
+    return _impl && _impl->_presetState.state;
+  return NO;
+}
+
+/// Only an explicit user save can narrow fullState to a reusable sound.
+- (BOOL)saveUserPreset:(AUAudioUnitPreset *)preset error:(NSError **)outError
+    API_AVAILABLE(macos(10.15), ios(13.0))
+{
+#if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
+  if (!NSThread.isMainThread)
+  {
+    __block NSError *error = nil;
+    __block BOOL saved;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      saved = [self saveUserPreset:preset error:&error];
+    });
+    if (!saved && outError) *outError = error;
+    return saved;
+  }
+#endif
+  if (!_impl || !_impl->_presetState.state)
+    return [super saveUserPreset:preset error:outError];
+  Clap::AUv3::PresetOperation save(_impl->_presetState.plugin, true);
+  return [super saveUserPreset:preset error:outError];
 }
 
 /// Return a snapshot so callers can edit a name without renaming the selection.
@@ -2294,26 +2328,79 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   }
 }
 
-/// Publish only after the sound and the parameter cache are consistent.
+/// Serialize the comparison and KVO pair after the parameter cache is consistent.
 - (void)_publishPreset:(AUAudioUnitPreset *)preset
 {
-  AUAudioUnitPreset *previous = self.currentPreset;
-  if (!previous && !preset) return;
-  if (previous && preset && previous.number == preset.number &&
-      [previous.name isEqualToString:preset.name])
-    return;
-  [self willChangeValueForKey:@"currentPreset"];
   @synchronized(self)
   {
+    if (!_selectedPreset && !preset) return;
+    if (_selectedPreset && preset && _selectedPreset.number == preset.number &&
+        [_selectedPreset.name isEqualToString:preset.name])
+      return;
+    [self willChangeValueForKey:@"currentPreset"];
     _selectedPreset = Clap::AUv3::copyPreset(preset);
+    [self didChangeValueForKey:@"currentPreset"];
   }
-  [self didChangeValueForKey:@"currentPreset"];
 }
 
-/// Resolves a factory slot or asks AudioToolbox for a stored user snapshot.
+/// Restore a snapshot through the standard AU setter and refresh CLAP values.
+/// A plugin-reported factory slot survives a document restore, while a user
+/// selection keeps its own identity even if it was derived from a factory sound.
+- (void)_restoreState:(NSDictionary<NSString *, id> *)state userPreset:(AUAudioUnitPreset *)preset
+{
+  NSData *data = state[@"clapState"];
+  if (data && ![data isKindOfClass:NSData.class])
+  {
+    AUV3ERR("setFullState (restore): invalid clapState data");
+    return;
+  }
+  // The opaque chunk already includes the parameters. Let AudioToolbox restore
+  // its bookkeeping without sending duplicate parameter writes to the plugin.
+  const bool suppress = s_suppressParamObserverEcho;
+  if (data && _impl && _impl->_presetState.state) s_suppressParamObserverEcho = true;
+  @try
+  {
+    [super setFullState:state];
+  }
+  @finally
+  {
+    s_suppressParamObserverEcho = suppress;
+  }
+
+  if (!_impl || !_impl->_plugin || !_impl->_presetState.state || !data)
+  {
+    AUV3LOG("setFullState (restore): no CLAP state to load");
+    [self _publishPreset:nil];
+    return;
+  }
+
+  AUV3LOG("setFullState (restore): loading %zu bytes of CLAP state", (size_t)data.length);
+  Clap::StateMemento chunk;
+  chunk.setData(static_cast<const uint8_t *>(data.bytes), data.length);
+  AUAudioUnitPreset *selection = preset;
+  {
+    auto guard = _impl->_plugin->AlwaysMainThread();
+    Clap::AUv3::PresetOperation load(_impl->_presetState.plugin);
+    _impl->prepareParameterChangesForLoad();
+    const auto context = preset ? CLAP_STATE_CONTEXT_FOR_PRESET : CLAP_STATE_CONTEXT_FOR_PROJECT;
+    const bool loaded = _impl->_presetState.load(chunk, context);
+    _impl->param_rescan(CLAP_PARAM_RESCAN_VALUES);
+    if (!loaded)
+    {
+      AUV3LOG("setFullState (restore): CLAP state load returned false");
+      return;
+    }
+    if (!selection) selection = load.reported;
+  }
+  [self _publishPreset:selection];
+  AUV3LOG("setFullState (restore): completed");
+}
+
+/// Resolve the AU number. Publish a successful factory load only once, even
+/// when the plugin calls loaded() synchronously before returning to us.
 - (void)setCurrentPreset:(AUAudioUnitPreset *)preset
 {
-#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+#if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
   if (!NSThread.isMainThread)
   {
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -2330,114 +2417,56 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   }
   if (preset.number < 0)
   {
-    if (!self.supportsUserPresets) return;
-    NSError *error = nil;
-    NSDictionary *state = [self presetStateFor:preset error:&error];
-    if (!state[@"clapState"] || ![self _restoreState:state document:NO]) return;
+    if (@available(macOS 10.15, iOS 13.0, *))
+    {
+      if (!self.supportsUserPresets) return;
+      NSError *error = nil;
+      NSDictionary *state = [self presetStateFor:preset error:&error];
+      if (!state[@"clapState"])
+      {
+        AUV3ERR("Cannot load user preset %ld: %{public}@", (long)preset.number, error);
+        return;
+      }
+      [self _restoreState:state userPreset:preset];
+    }
+    return;
   }
-  else
+
+  auto index = _impl->_presetIndex;
+  Clap::PresetEntry entry;
+  if (!index || !index->waitUntilComplete(1000) || !index->presetAt(preset.number, entry)) return;
+  preset = Clap::AUv3::factoryPreset(entry, preset.number);
+  if (!preset) return;
   {
-    if (!_impl->ensureBank()) return;
-    preset = Clap::AUv3::factoryPreset(_impl->_bank, preset.number);
-    if (!preset) return;
-    const auto &entry = _impl->_bank[preset.number];
     auto guard = _impl->_plugin->AlwaysMainThread();
+    Clap::AUv3::PresetOperation load(_impl->_presetState.plugin);
     _impl->prepareParameterChangesForLoad();
-    bool loaded = _impl->_plugin->loadPresetFromLocation(
+    const bool loaded = _impl->_plugin->loadPresetFromLocation(
         entry.locationKind, entry.location.empty() ? nullptr : entry.location.c_str(),
         entry.loadKey.empty() ? nullptr : entry.loadKey.c_str());
-    // A discarded queued change must leave the cache even when a load fails.
+    // Drop stale cached edits even if the plugin refused the load.
     _impl->param_rescan(CLAP_PARAM_RESCAN_VALUES);
     if (!loaded) return;
   }
   [self _publishPreset:preset];
 }
 
-/// Documents can contain history or global settings omitted from portable sounds.
-- (NSDictionary<NSString *, id> *)fullStateForDocument
-{
-  return [self _saveStateForDocument:YES];
-}
-
-/// Restore the actual saved sound even if its source preset was changed or removed.
-- (void)setFullStateForDocument:(NSDictionary<NSString *, id> *)state
-{
-  if ([self _restoreState:state document:YES]) [self _publishPreset:nil];
-}
-
-/// Capture a reusable sound for AudioToolbox's native preset store.
-- (NSDictionary<NSString *, id> *)fullState
-{
-  return [self _saveStateForDocument:NO];
-}
-
-/// Append opaque CLAP data to the standard AU state dictionary.
-- (NSDictionary<NSString *, id> *)_saveStateForDocument:(BOOL)document
-{
-#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
-  if (!NSThread.isMainThread)
-  {
-    __block NSDictionary *state;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      state = [self _saveStateForDocument:document];
-    });
-    return state;
-  }
-#endif
-  NSMutableDictionary *state = [[super fullState] mutableCopy];
-  if (!state) state = [NSMutableDictionary new];
-  if (!_impl || !_impl->_plugin || !_impl->_plugin->_ext._state) return state;
-
-  Clap::StateMemento chunk;
-  auto guard = _impl->_plugin->AlwaysMainThread();
-  uint32_t purpose = document ? CLAP_STATE_CONTEXT_FOR_PROJECT : CLAP_STATE_CONTEXT_FOR_PRESET;
-  if (!_impl->_presetState.save(chunk, purpose)) return nil;
-  state[@"clapState"] = [NSData dataWithBytes:chunk.data() length:chunk.size()];
-  return state;
-}
-
-/// Apply a host-provided state without selecting a preset by name.
-- (void)setFullState:(NSDictionary<NSString *, id> *)state
-{
-  if ([self _restoreState:state document:NO]) [self _publishPreset:nil];
-}
-
-/// CLAP data is authoritative when present. Avoid applying parameter values twice.
-- (BOOL)_restoreState:(NSDictionary<NSString *, id> *)state document:(BOOL)document
-{
-#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
-  if (!NSThread.isMainThread)
-  {
-    __block BOOL loaded;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      loaded = [self _restoreState:state document:document];
-    });
-    return loaded;
-  }
-#endif
-  NSData *data = state[@"clapState"];
-  if (!_impl || !_impl->_plugin || !_impl->_plugin->_ext._state || !data)
-  {
-    [super setFullState:state];
-    return YES;
-  }
-  if (![data isKindOfClass:NSData.class]) return NO;
-  Clap::StateMemento chunk;
-  chunk.setData(static_cast<const uint8_t *>(data.bytes), data.length);
-  auto guard = _impl->_plugin->AlwaysMainThread();
-  _impl->prepareParameterChangesForLoad();
-  uint32_t purpose = document ? CLAP_STATE_CONTEXT_FOR_PROJECT : CLAP_STATE_CONTEXT_FOR_PRESET;
-  bool loaded = _impl->_presetState.load(chunk, purpose);
-  _impl->param_rescan(CLAP_PARAM_RESCAN_VALUES);
-  return loaded;
-}
-
-#else
 // --- State save/restore ---
 
 /// Includes the CLAP state chunk in the host's document.
 - (NSDictionary<NSString *, id> *)fullState
 {
+#if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
+  if (!NSThread.isMainThread)
+  {
+    // State and editor callbacks share the plugin's main-thread state.
+    __block NSDictionary *state;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      state = self.fullState;
+    });
+    return state;
+  }
+#endif
   AUV3LOG("fullState (save): entered");
   NSMutableDictionary *state = [[super fullState] mutableCopy];
   if (!state) state = [NSMutableDictionary new];
@@ -2446,7 +2475,12 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   {
     Clap::StateMemento chunk;
     auto mainGuard = _impl->_plugin->AlwaysMainThread();
-    if (_impl->_plugin->_ext._state->save(_impl->_plugin->_plugin, chunk))
+    // A DAW may use fullState for its projects. AudioToolbox calls this
+    // getter synchronously from saveUserPreset when saving a reusable sound.
+    auto *operation = Clap::AUv3::PresetOperation::forPlugin(_impl->_presetState.plugin);
+    const auto context = operation && operation->saving ? CLAP_STATE_CONTEXT_FOR_PRESET
+                                                         : CLAP_STATE_CONTEXT_FOR_PROJECT;
+    if (_impl->_presetState.save(chunk, context))
     {
       NSData *clapState = [NSData dataWithBytes:chunk.data() length:chunk.size()];
       state[@"clapState"] = clapState;
@@ -2464,53 +2498,18 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 /// Restores the plugin and updates the parameter cache.
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState
 {
-  AUV3LOG("setFullState (restore): entered");
-  [super setFullState:fullState];
-
-  if (_impl && _impl->_plugin && _impl->_plugin->_ext._state)
+#if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
+  if (!NSThread.isMainThread)
   {
-    NSData *clapState = fullState[@"clapState"];
-    if (clapState)
-    {
-      AUV3LOG("setFullState (restore): loading %zu bytes of CLAP state", (size_t)[clapState length]);
-      Clap::StateMemento chunk;
-      chunk.setData((const uint8_t *)[clapState bytes], [clapState length]);
-      auto mainGuard = _impl->_plugin->AlwaysMainThread();
-      _impl->prepareParameterChangesForLoad();
-      _impl->_plugin->_ext._state->load(_impl->_plugin->_plugin, chunk);
-
-      // Refresh the parameter cache after state restore — all values may have
-      // changed. Collect first so the lock is not held across get_value() calls.
-      if (_impl->_plugin->_ext._params)
-      {
-        auto *params = _impl->_plugin->_ext._params;
-        auto *plug = _impl->_plugin->_plugin;
-        std::vector<std::pair<clap_id, double>> values;
-        uint32_t numParams = params->count(plug);
-        values.reserve(numParams);
-        for (uint32_t i = 0; i < numParams; ++i)
-        {
-          clap_param_info_t info;
-          if (params->get_info(plug, i, &info))
-          {
-            double value = 0;
-            if (params->get_value(plug, info.id, &value)) values.emplace_back(info.id, value);
-          }
-        }
-        {
-          std::lock_guard<std::mutex> lock(_impl->_paramCacheMutex);
-          for (auto &v : values) _impl->_paramValueCache[v.first] = v.second;
-        }
-      }
-      AUV3LOG("setFullState (restore): completed");
-    }
-    else
-    {
-      AUV3LOG("setFullState (restore): no clapState key in dictionary");
-    }
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      self.fullState = fullState;
+    });
+    return;
   }
-}
 #endif
+  AUV3LOG("setFullState (restore): entered");
+  [self _restoreState:fullState userPreset:nil];
+}
 
 // --- Render resources ---
 
@@ -2909,22 +2908,22 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   gui->set_scale(plugin, 1.0);
 
   uint32_t w = 0, h = 0;
-  gui->get_size(plugin, &w, &h);
-
-  if (gui->can_resize(plugin))
+  // Keep the original size when the editor declines initial negotiation.
+  if (!gui->get_size(plugin, &w, &h))
   {
-    gui->adjust_size(plugin, &w, &h);
+    gui->destroy(plugin);
+    return NO;
   }
-
-  // Confirm the size to the plugin (matches VST3/AUv2 pattern).
-  gui->set_size(plugin, w, h);
-
   _impl->_guiCreated = true;
   _impl->_guiWidth = w;
   _impl->_guiHeight = h;
+  if (gui->can_resize(plugin))
+    [self setGUISize:w height:h];
+  else
+    [self _setAdjustedGUISize:w height:h];
 
-  if (outWidth) *outWidth = w;
-  if (outHeight) *outHeight = h;
+  if (outWidth) *outWidth = _impl->_guiWidth;
+  if (outHeight) *outHeight = _impl->_guiHeight;
 
   return YES;
 }
@@ -2962,7 +2961,12 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 #else
   window.cocoa = (__bridge void *)parentView;
 #endif
-  if (!gui->set_parent(plugin, &window)) return NO;
+  if (!gui->set_parent(plugin, &window))
+  {
+    if (!_impl->_parentFailureLogged) AUV3ERR("CLAP editor refused set_parent");
+    _impl->_parentFailureLogged = true;
+    return NO;
+  }
   // Embedded editors can be visible after set_parent even when show returns false.
   gui->show(plugin);
   _impl->_guiShown = true;
@@ -2989,6 +2993,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   _impl->_plugin->_ext._gui->destroy(_impl->_plugin->_plugin);
   _impl->_guiCreated = false;
   _impl->_guiShown = false;
+  _impl->_parentFailureLogged = false;
   _impl->_guiParentView = nil;
   _impl->_viewController = nil;
 }
@@ -3011,7 +3016,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   // strict clap-helpers builds treat an unadjusted set_size as host
   // misbehaviour.
   auto *gui = _impl->_plugin->_ext._gui;
-  if (gui->adjust_size) gui->adjust_size(_impl->_plugin->_plugin, &width, &height);
+  if (gui->adjust_size && !gui->adjust_size(_impl->_plugin->_plugin, &width, &height)) return NO;
   return [self _setAdjustedGUISize:width height:height];
 }
 
@@ -3036,11 +3041,17 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 // Main-queue continuation of gui_request_resize (see AUv3ImplDetail).
 - (void)_applyGUISizeWidth:(uint32_t)width height:(uint32_t)height
 {
-  if (!_impl) return;
+  if (!_impl || !_impl->_guiCreated) return;
+  __strong ClapAUv3ViewController *vc = _impl->_viewController;
+#if TARGET_OS_IPHONE
+  // The host may decline a plugin preference. Layout commits the actual bounds
+  // through set_size and updates the cached dimensions only on success.
+  if (vc.isViewLoaded) [vc.view setNeedsLayout];
+#else
   _impl->_guiWidth = width;
   _impl->_guiHeight = height;
-  __strong ClapAUv3ViewController *vc = _impl->_viewController;
-  if (vc) [vc _publishSizeWidth:width height:height resizeView:YES];
+#endif
+  if (vc) [vc _publishSizeWidth:width height:height];
 }
 
 // --- View controller ---
@@ -3063,14 +3074,13 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   return (_impl && _impl->_plugin && _impl->_plugin->_ext._gui) ? YES : NO;
 }
 
-#if TARGET_OS_IOS
-/// Advertise the host presentations that fit the editor and its presentation policy.
+// AUViewController marks these selectors unavailable on tvOS and watchOS.
+#if TARGET_OS_IPHONE && !TARGET_OS_TV && !TARGET_OS_WATCH
+/// Advertise every proposal the CLAP GUI can fit without changing the live view.
 - (NSIndexSet *)supportedViewConfigurations:(NSArray<AUAudioUnitViewConfiguration *> *)configurations
 {
-  if (!configurations.count || !self.providesUserInterface) return [NSIndexSet indexSet];
-
-  // An out-of-process host can ask on an XPC worker. CLAP's GUI queries
-  // require the main thread and the host needs an answer before it proceeds.
+  if (!self.providesUserInterface) return [NSIndexSet indexSet];
+#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
   if (!NSThread.isMainThread)
   {
     __block NSIndexSet *supported;
@@ -3079,48 +3089,74 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
     });
     return supported;
   }
+#endif
 
-  // Hosts can ask before requesting a view controller. Use the same GUI
-  // lifetime as preferredContentSize, without parenting or showing the editor.
-  if (![_factoryViewController _ensureGUIPrepared]) return [NSIndexSet indexSet];
-
-  auto mainGuard = _impl->_plugin->AlwaysMainThread();
-  return Clap::AUv3::supportedViewConfigurations(
-      configurations, _impl->_plugin->_plugin, _impl->_plugin->_ext._gui,
-      {_impl->_guiWidth, _impl->_guiHeight}, CLAP_WRAPPER_AUV3_LARGEST_VIEW_ONLY,
-      CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT);
+  // Without main-queue opt-in, a worker cannot call UIKit or wait for the UI.
+  // The documented empty result requests the host's largest configuration.
+  NSIndexSet *supported = [NSIndexSet indexSet];
+  if (configurations.count && NSThread.isMainThread && [_factoryViewController _ensureGUIPrepared])
+  {
+    auto mainGuard = _impl->_plugin->AlwaysMainThread();
+    supported = Clap::AUv3::supportedViewConfigurations(configurations, _impl->_plugin->_plugin,
+                                                        _impl->_plugin->_ext._gui,
+                                                        {_impl->_guiWidth, _impl->_guiHeight},
+                                                        CLAP_WRAPPER_AUV3_LARGEST_VIEW_ONLY,
+                                                        CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT);
+  }
+  @synchronized(self)
+  {
+    _viewProposals = [configurations copy];
+    _supportedProposals = supported;
+  }
+  return supported;
 }
 
-/// Publish the selected size even if the system has already attached the remote view.
+/// Preserve the host selection even when the editor has not yet been created.
 - (void)selectViewConfiguration:(AUAudioUnitViewConfiguration *)configuration
 {
-  if (!NSThread.isMainThread)
+  @synchronized(self)
   {
-    // The host can request the controller immediately after selecting a size.
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      [self selectViewConfiguration:configuration];
-    });
+    _pendingView = Clap::AUv3::selectedConfiguration(_viewProposals, _supportedProposals, configuration);
+  }
+  if (NSThread.isMainThread)
+  {
+    [self _applyPendingViewConfiguration];
     return;
   }
+#if CLAP_WRAPPER_AUV3_MAIN_QUEUE
+  dispatch_sync(dispatch_get_main_queue(), ^{
+    [self _applyPendingViewConfiguration];
+  });
+#else
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self _applyPendingViewConfiguration];
+  });
+#endif
+}
 
+/// Commit the agreed initial size on main. Once attached, UIKit drives layout.
+- (void)_applyPendingViewConfiguration
+{
   if (!_impl || !_impl->_guiCreated) return;
-  auto mainGuard = _impl->_plugin->AlwaysMainThread();
-  const auto size = Clap::AUv3::sizeForViewConfiguration(configuration, _impl->_plugin->_plugin,
-                                                         _impl->_plugin->_ext._gui,
-                                                         {_impl->_guiWidth, _impl->_guiHeight});
-  if (!size) return;
+  AUAudioUnitViewConfiguration *configuration;
+  @synchronized(self)
+  {
+    configuration = _pendingView;
+    _pendingView = nil;
+  }
+  if (!configuration) return;
 
-  // Before set_parent the cached CLAP size determines the initial frame.
-  // Once attached, viewDidLayoutSubviews follows the host's actual bounds,
-  // which can arrive before or after this notification.
-  const BOOL attached = _impl->_guiShown;
-  if (!attached && (size->width != _impl->_guiWidth || size->height != _impl->_guiHeight) &&
+  auto mainGuard = _impl->_plugin->AlwaysMainThread();
+  auto size = Clap::AUv3::sizeForViewConfiguration(configuration, _impl->_plugin->_plugin,
+                                                   _impl->_plugin->_ext._gui,
+                                                   {_impl->_guiWidth, _impl->_guiHeight});
+  // A fixed editor can be larger than every offer. Keep its actual dimensions
+  // as the preference while the host presents its largest container.
+  if (!size) size = Clap::AUv3::EditorSize{_impl->_guiWidth, _impl->_guiHeight};
+  if (!_impl->_guiShown && (size->width != _impl->_guiWidth || size->height != _impl->_guiHeight) &&
       ![self _setAdjustedGUISize:size->width height:size->height])
     return;
-
-  ClapAUv3ViewController *vc = _factoryViewController;
-  if (!CGSizeEqualToSize(vc.preferredContentSize, CGSizeMake(size->width, size->height)))
-    [vc _publishSizeWidth:size->width height:size->height resizeView:!attached];
+  [_factoryViewController _publishSizeWidth:size->width height:size->height];
 }
 #endif
 
@@ -3500,13 +3536,15 @@ static BOOL clapAUv3FourCC(id value, OSType *outCode)
 
   _guiPrepared = YES;
   AUV3LOG("GUI created, size=%ux%u", w, h);
-  if (w > 0 && h > 0) [self _publishSizeWidth:w height:h resizeView:YES];
+  if (w > 0 && h > 0) [self _publishSizeWidth:w height:h];
+#if TARGET_OS_IPHONE && !TARGET_OS_TV && !TARGET_OS_WATCH
+  [self.audioUnit _applyPendingViewConfiguration];
+#endif
   return YES;
 }
 
-/// Publish the editor preference. Only resize the view when the host does
-/// not already own its frame or when the plugin itself requests a resize.
-- (void)_publishSizeWidth:(uint32_t)width height:(uint32_t)height resizeView:(BOOL)resizeView
+/// Publish the preferred editor size while leaving UIKit's frame to the host.
+- (void)_publishSizeWidth:(uint32_t)width height:(uint32_t)height
 {
   // CGRectMake / CGSizeMake work identically on macOS and iOS;
   // NSMakeRect / NSMakeSize are AppKit-only.
@@ -3517,7 +3555,9 @@ static BOOL clapAUv3FourCC(id value, OSType *outCode)
   // loadView applies the size when it builds the view.
   if (!self.isViewLoaded) return;
 
-  if (resizeView) self.view.frame = CGRectMake(0, 0, width, height);
+#if !TARGET_OS_IPHONE
+  self.view.frame = CGRectMake(0, 0, width, height);
+#endif
 
   // Explicit KVO notifications — required for the remote proxy to
   // forward preferredContentSize changes across the XPC boundary

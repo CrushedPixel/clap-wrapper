@@ -1,4 +1,4 @@
-#include "detail/auv3/auv3_presets_ios.h"
+#include "detail/auv3/auv3_presets.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -13,7 +13,7 @@ static void expect(bool ok, const char *description)
   std::exit(1);
 }
 
-/// Check that host numbers refer to the filtered bank and preserve the CLAP load key.
+/// Check that host numbers refer to the full index and preserve the CLAP load key.
 static void testFactoryBank()
 {
   Clap::PresetEntry first;
@@ -26,16 +26,14 @@ static void testFactoryBank()
   auto second = first;
   second.name = "";
   second.loadKey = "02";
-  auto bank = factoryBank({user, first, user, second});
-  expect(bank.size() == 2, "User content leaked into the factory bank");
-  expect(!factoryPreset(bank, -1) && !factoryPreset(bank, 2), "Invalid bank slot accepted");
-  auto preset = factoryPreset(bank, 0);
-  expect(preset.number == 0 && [preset.name isEqualToString:@"First"], "Wrong first preset");
+  expect(!factoryPreset(user, 0) && !factoryPreset(first, -1), "Invalid factory slot accepted");
+  auto preset = factoryPreset(first, 1);
+  expect(preset.number == 1 && [preset.name isEqualToString:@"First"], "Wrong first preset");
   auto snapshot = copyPreset(preset);
   preset.name = @"Edited";
   expect([snapshot.name isEqualToString:@"First"], "Selection is mutable through the caller");
-  expect([factoryPreset(bank, 1).name isEqualToString:@"02"], "Missing load-key fallback");
-  expect(bank[1].loadKey == "02" && !copyPreset(nil), "Incorrect bank mapping");
+  expect([factoryPreset(second, 3).name isEqualToString:@"02"], "Missing load-key fallback");
+  expect(factoryPreset(second, 3).number == 3 && !copyPreset(nil), "Incorrect bank mapping");
 }
 
 /// Verify purpose forwarding and the ordinary state fallback without an AU host.

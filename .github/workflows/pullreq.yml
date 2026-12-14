@@ -272,6 +272,12 @@ jobs:
           cmake -S . -B ./build ${{ matrix.cmakeargs }} -DCMAKE_BUILD_TYPE=Debug -DCLAP_WRAPPER_DOWNLOAD_DEPENDENCIES=TRUE -DCLAP_WRAPPER_BUILD_TESTS=TRUE
           cmake --build ./build --config Debug --target clap-first-distortion_all
 
+      - name: Run AUv3 tests
+        if: runner.os == 'macOS'
+        run: |
+          cmake --build ./build --config Debug --target auv3-tests
+          ctest --test-dir ./build -C Debug -R '^auv3-' --output-on-failure --no-tests=error
+
       - name: Show Build Results
         shell: bash
         run: |
