@@ -63,8 +63,10 @@ static double value;
 static bool rejectLoad;
 /// Simulate a failed CLAP state save.
 static bool rejectSave;
-/// Last state context used by a restore.
-static uint32_t loadedContext;
+/// Number of restores attempted through ordinary clap.state.
+static unsigned projectLoads;
+/// Number of restores attempted through the user preset context.
+static unsigned presetLoads;
 /// Number of notifications the host observed.
 static int notifications;
 /// True during a reentrant loaded callback from the CLAP plugin.
@@ -77,6 +79,15 @@ static void report(const char *key)
   reporting = true;
   ext->loaded(host, location, nullptr, key);
   reporting = false;
+}
+
+/// Report a factory slot from both kinds of state restore before updating Mix.
+static bool restoreSound()
+{
+  report("C");
+  if (rejectLoad) return false;
+  value = 0.5;
+  return true;
 }
 
 /// Minimal CLAP exposing real parameter, preset and state extensions.
@@ -105,18 +116,22 @@ static const clap_plugin_t *makePlugin(const clap_plugin_factory_t *, const clap
         return true;
       }};
   static const clap_plugin_state_t state = {
-      [](const auto *, const clap_ostream_t *) { return false; },
-      [](const auto *, const clap_istream_t *) { return false; }};
+      [](const auto *, const clap_ostream_t *stream) {
+        return !rejectSave && stream->write(stream, "song", 4) == 4;
+      },
+      [](const auto *, const clap_istream_t *) {
+        ++projectLoads;
+        return restoreSound();
+      }};
   static const clap_plugin_state_context_t context = {
       [](const auto *, const clap_ostream_t *stream, uint32_t purpose) {
-        return !rejectSave && stream->write(stream, &purpose, sizeof(purpose)) == sizeof(purpose);
+        expect(purpose == CLAP_STATE_CONTEXT_FOR_PRESET, "project saved through state-context");
+        return !rejectSave && stream->write(stream, "user", 4) == 4;
       },
       [](const auto *, const clap_istream_t *, uint32_t purpose) {
-        report("C");
-        if (rejectLoad) return false;
-        loadedContext = purpose;
-        value = 0.5;
-        return true;
+        expect(purpose == CLAP_STATE_CONTEXT_FOR_PRESET, "project loaded through state-context");
+        ++presetLoads;
+        return restoreSound();
       }};
   static clap_plugin_t p{};
   p.desc = &descriptor;
@@ -189,17 +204,17 @@ int main()
     expect(notifications == 1 && unit.currentPreset.number == 0, "failed load published a slot");
     rejectLoad = false;
     auto project = unit.fullState;
-    uint32_t purpose = 0;
-    [project[@"clapState"] getBytes:&purpose length:sizeof(purpose)];
-    expect(purpose == CLAP_STATE_CONTEXT_FOR_PROJECT, "fullState omitted project state");
-    expect([project[@"clapState"] isEqual:unit.fullStateForDocument[@"clapState"]], "document purpose");
+    auto bytes = [NSData dataWithBytes:"song" length:4];
+    expect([bytes isEqual:project[@"clapState"]], "fullState bypassed clap.state");
+    expect([bytes isEqual:unit.fullStateForDocument[@"clapState"]], "document bypassed clap.state");
     rejectLoad = true;
     unit.fullState = project;
-    expect(notifications == 1 && unit.currentPreset.number == 0, "failed restore changed the selection");
+    expect(projectLoads == 1 && notifications == 1 && unit.currentPreset.number == 0,
+           "failed project restore changed the selection or retried");
     rejectLoad = false;
     unit.fullStateForDocument = project;
-    expect(notifications == 2 && unit.currentPreset.number == 2 && value == 0.5 &&
-           loadedContext == CLAP_STATE_CONTEXT_FOR_PROJECT, "restore lost the reported slot");
+    expect(projectLoads == 2 && notifications == 2 && unit.currentPreset.number == 2 && value == 0.5,
+           "document restore bypassed clap.state or lost the reported slot");
     rejectSave = true;
     auto fallback = unit.fullState;
     expect(fallback && !fallback[@"clapState"], "missing superclass fallback");
@@ -210,8 +225,8 @@ int main()
       preset.number = -1;
       preset.name = @"User";
       unit.currentPreset = preset;
-      expect(notifications == 3 && unit.currentPreset.number == -1 &&
-             loadedContext == CLAP_STATE_CONTEXT_FOR_PRESET, "user restore lost its selection");
+      expect(presetLoads == 1 && projectLoads == 2 && notifications == 3 && unit.currentPreset.number == -1,
+             "user restore bypassed the preset context or lost its selection");
       preset.number = -2;
       unit.currentPreset = preset;
       expect(notifications == 3 && unit.currentPreset.number == -1, "failed user lookup changed selection");

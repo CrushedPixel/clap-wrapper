@@ -2292,14 +2292,13 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 /// The base class manages the user library on systems that provide it.
 - (BOOL)supportsUserPresets
 {
-  if (@available(macOS 10.15, iOS 13.0, *))
-    return _impl && _impl->_presetState.state;
+  if (@available(macOS 10.15, iOS 13.0, *)) return _impl && _impl->_presetState.state;
   return NO;
 }
 
 /// Only an explicit user save can narrow fullState to a reusable sound.
-- (BOOL)saveUserPreset:(AUAudioUnitPreset *)preset error:(NSError **)outError
-    API_AVAILABLE(macos(10.15), ios(13.0))
+- (BOOL)saveUserPreset:(AUAudioUnitPreset *)preset
+                 error:(NSError **)outError API_AVAILABLE(macos(10.15), ios(13.0))
 {
 #if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
   if (!NSThread.isMainThread)
@@ -2313,8 +2312,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
     return saved;
   }
 #endif
-  if (!_impl || !_impl->_presetState.state)
-    return [super saveUserPreset:preset error:outError];
+  if (!_impl || !_impl->_presetState.state) return [super saveUserPreset:preset error:outError];
   Clap::AUv3::PresetOperation save(_impl->_presetState.plugin, true);
   return [super saveUserPreset:preset error:outError];
 }
@@ -2382,8 +2380,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
     auto guard = _impl->_plugin->AlwaysMainThread();
     Clap::AUv3::PresetOperation load(_impl->_presetState.plugin);
     _impl->prepareParameterChangesForLoad();
-    const auto context = preset ? CLAP_STATE_CONTEXT_FOR_PRESET : CLAP_STATE_CONTEXT_FOR_PROJECT;
-    const bool loaded = _impl->_presetState.load(chunk, context);
+    const bool loaded = _impl->_presetState.load(chunk, preset != nil);
     _impl->param_rescan(CLAP_PARAM_RESCAN_VALUES);
     if (!loaded)
     {
@@ -2478,9 +2475,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
     // A DAW may use fullState for its projects. AudioToolbox calls this
     // getter synchronously from saveUserPreset when saving a reusable sound.
     auto *operation = Clap::AUv3::PresetOperation::forPlugin(_impl->_presetState.plugin);
-    const auto context = operation && operation->saving ? CLAP_STATE_CONTEXT_FOR_PRESET
-                                                         : CLAP_STATE_CONTEXT_FOR_PROJECT;
-    if (_impl->_presetState.save(chunk, context))
+    if (_impl->_presetState.save(chunk, operation && operation->saving))
     {
       NSData *clapState = [NSData dataWithBytes:chunk.data() length:chunk.size()];
       state[@"clapState"] = clapState;

@@ -23,13 +23,16 @@ struct PresetOperation
 
   /// Limit the scope to the synchronous AU or CLAP call.
   explicit PresetOperation(const clap_plugin_t *plugin, bool saving = false)
-      : plugin(plugin), saving(saving)
+    : plugin(plugin), saving(saving)
   {
     current = this;
   }
 
   /// Restore any outer operation before sending host notifications.
-  ~PresetOperation() { current = previous; }
+  ~PresetOperation()
+  {
+    current = previous;
+  }
 
   /// Only the active instance can claim the callback.
   static PresetOperation *forPlugin(const clap_plugin_t *plugin)
@@ -65,21 +68,23 @@ struct PresetState
 {
   /// Instance owning both extension tables.
   const clap_plugin_t *plugin = nullptr;
-  /// Required for user presets, and used by plugins without state context.
+  /// Project state and fallback for plugins without a preset context.
   const clap_plugin_state_t *state = nullptr;
-  /// Plugins may omit document-only information from reusable sounds.
+  /// Optional extension for native user presets.
   const clap_plugin_state_context_t *context = nullptr;
 
-  /// Writes one snapshot using the host's intended use of the state.
-  bool save(const clap_ostream_t *stream, uint32_t purpose) const
+  /// Keep host documents on the same clap.state path as the other wrappers.
+  bool save(const clap_ostream_t *stream, bool userPreset) const
   {
-    return context ? context->save(plugin, stream, purpose) : state->save(plugin, stream);
+    if (userPreset && context) return context->save(plugin, stream, CLAP_STATE_CONTEXT_FOR_PRESET);
+    return state->save(plugin, stream);
   }
 
-  /// Restores the snapshot without retrying a failed contextual load as a project.
-  bool load(const clap_istream_t *stream, uint32_t purpose) const
+  /// Pick the reader before consuming the stream. A failed read cannot be retried.
+  bool load(const clap_istream_t *stream, bool userPreset) const
   {
-    return context ? context->load(plugin, stream, purpose) : state->load(plugin, stream);
+    if (userPreset && context) return context->load(plugin, stream, CLAP_STATE_CONTEXT_FOR_PRESET);
+    return state->load(plugin, stream);
   }
 };
 }  // namespace Clap::AUv3
