@@ -22,7 +22,8 @@ struct EditorSize
 /// Check both the proposed editor size and any host constraints.
 inline bool fitsView(EditorSize size, uint32_t width, uint32_t height)
 {
-  return size.width && size.height && (!width || size.width <= width) && (!height || size.height <= height);
+  return size.width && size.height && (!width || size.width <= width) &&
+         (!height || size.height <= height);
 }
 
 /// Use the same negotiation for advertised sizes and subsequent UIKit layout.
@@ -33,9 +34,10 @@ inline std::optional<EditorSize> adjustedViewSize(uint32_t width, uint32_t heigh
   EditorSize size{width ? width : current.width, height ? height : current.height};
   // Give a fixed-aspect plugin room to grow along an unconstrained axis.
   clap_gui_resize_hints_t hints{};
-  if (((width == 0) != (height == 0)) && gui->get_resize_hints && gui->get_resize_hints(plugin, &hints) &&
-      hints.can_resize_horizontally && hints.can_resize_vertically && hints.preserve_aspect_ratio &&
-      hints.aspect_ratio_width && hints.aspect_ratio_height)
+  if (((width == 0) != (height == 0)) && gui->get_resize_hints &&
+      gui->get_resize_hints(plugin, &hints) && hints.can_resize_horizontally &&
+      hints.can_resize_vertically && hints.preserve_aspect_ratio && hints.aspect_ratio_width &&
+      hints.aspect_ratio_height)
   {
     const uint64_t numerator = width ? uint64_t(width) * hints.aspect_ratio_height
                                      : uint64_t(height) * hints.aspect_ratio_width;
@@ -64,7 +66,8 @@ inline std::optional<EditorSize> adjustedViewSize(uint32_t width, uint32_t heigh
 /// Find a size the editor accepts without changing the live view.
 inline std::optional<EditorSize> sizeForViewConfiguration(AUAudioUnitViewConfiguration *config,
                                                           const clap_plugin_t *plugin,
-                                                          const clap_plugin_gui_t *gui, EditorSize current)
+                                                          const clap_plugin_gui_t *gui,
+                                                          EditorSize current)
 {
   // Reject invalid proposals before narrowing to whole UIKit points. Only a
   // literal zero represents an unconstrained axis.
@@ -96,8 +99,8 @@ inline AUAudioUnitViewConfiguration *selectedConfiguration(
     // Unconstrained axes impose no limit on the editor.
     if (!(item.width >= 0 && item.width <= UINT32_MAX && item.height >= 0 && item.height <= UINT32_MAX))
       continue;
-    const double area = (item.width > 0 ? item.width : UINT32_MAX) *
-                        (item.height > 0 ? item.height : UINT32_MAX);
+    const double area =
+        (item.width > 0 ? item.width : UINT32_MAX) * (item.height > 0 ? item.height : UINT32_MAX);
     if (area > bestArea)
     {
       bestArea = area;

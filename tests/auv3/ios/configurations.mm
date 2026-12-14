@@ -14,10 +14,9 @@ static void runTest(ClapAUv3ViewController *view, UIWindow *window)
   auto large = proposal(380, 250);
   [unit selectViewConfiguration:small];
   expect(!view.isViewLoaded && width == 0, "selection created the editor");
-  expect(CGSizeEqualToSize(view.preferredContentSize, CGSizeMake(335, 170)),
-         "early selection was lost");
+  expect(CGSizeEqualToSize(view.preferredContentSize, CGSizeMake(335, 170)), "early selection was lost");
   expect(width == 335 && height == 170, "initial CLAP size was not committed");
-  expect([unit supportedViewConfigurations:@[large, small]].count == 2, "missing proposal");
+  expect([unit supportedViewConfigurations:@[ large, small ]].count == 2, "missing proposal");
   [unit selectViewConfiguration:proposal(211, 111)];
   expect(width == 380 && height == 250, "unadvertised selection did not fall back");
   acceptParent = true;
@@ -30,7 +29,7 @@ static void runTest(ClapAUv3ViewController *view, UIWindow *window)
   // Wait on main to detect any synchronous dispatch from the default worker path.
   auto done = dispatch_semaphore_create(0);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-    expect(![unit supportedViewConfigurations:@[small, large]].count, "worker fallback");
+    expect(![unit supportedViewConfigurations:@[ small, large ]].count, "worker fallback");
     [unit selectViewConfiguration:small];
     dispatch_semaphore_signal(done);
   });
@@ -55,14 +54,18 @@ static void runTest(ClapAUv3ViewController *view, UIWindow *window)
       return false;
     };
     // Repeat the proposals separately and in a new order before reattaching the view.
-    auto other = [[AUAudioUnitViewConfiguration alloc] initWithWidth:335 height:170 hostHasController:YES];
-    expect([unit supportedViewConfigurations:@[proposal(335, 170)]].count == 1, "lost compact on reopen");
-    expect([unit supportedViewConfigurations:@[proposal(380, 250)]].count == 1, "lost expanded on reopen");
-    auto modes = [unit supportedViewConfigurations:@[small, other, large]];
+    auto other = [[AUAudioUnitViewConfiguration alloc] initWithWidth:335
+                                                              height:170
+                                                   hostHasController:YES];
+    expect([unit supportedViewConfigurations:@[ proposal(335, 170) ]].count == 1,
+           "lost compact on reopen");
+    expect([unit supportedViewConfigurations:@[ proposal(380, 250) ]].count == 1,
+           "lost expanded on reopen");
+    auto modes = [unit supportedViewConfigurations:@[ small, other, large ]];
     expect(modes.count == 2 && [modes containsIndex:0] && [modes containsIndex:2],
            "wrong indices for reordered proposals");
-    expect(![unit supportedViewConfigurations:@[proposal(301, 141)]].count, "unseen hidden proposal");
-    [unit supportedViewConfigurations:@[small, large]];
+    expect(![unit supportedViewConfigurations:@[ proposal(301, 141) ]].count, "unseen hidden proposal");
+    [unit supportedViewConfigurations:@[ small, large ]];
     [unit selectViewConfiguration:large];
 
     // The new rounding rule rejects the old compact width once the GUI is live.
@@ -70,9 +73,10 @@ static void runTest(ClapAUv3ViewController *view, UIWindow *window)
     [view viewDidAppear:NO];
     expect(CGSizeEqualToSize(view.preferredContentSize, CGSizeMake(380, 250)),
            "lost selection made before reopening");
-    expect(![unit supportedViewConfigurations:@[small]].count, "stale compact answer after reattachment");
+    expect(![unit supportedViewConfigurations:@[ small ]].count,
+           "stale compact answer after reattachment");
     [view viewDidDisappear:NO];
-    expect(![unit supportedViewConfigurations:@[small]].count, "rejected size survived dismissal");
+    expect(![unit supportedViewConfigurations:@[ small ]].count, "rejected size survived dismissal");
     puts("PASS early selection, fallback, attached layout, worker calls and editor reopening");
     exit(0);
   });
