@@ -201,8 +201,8 @@ install path on the target or in the CMake project takes precedence.
 The default plist templates use each target's `PRODUCT_BUNDLE_IDENTIFIER`
 and `TARGETED_DEVICE_FAMILY` settings. Keep the bundle ID suffix and device
 families consistent when changing signing settings in Xcode. The iOS
-extension template tags `aufx` and `aumf` as `Effects` and other types as
-`Synth`.
+extension template uses the product name for the component description. It
+tags `aufx` and `aumf` as `Effects`, `aumi` as `MIDI`, and other types as `Synth`.
 
 ## Running
 

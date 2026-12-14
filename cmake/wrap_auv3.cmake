@@ -183,20 +183,10 @@ function(target_add_auv3_wrapper)
             set(AUV3_IOS_DEPLOYMENT_TARGET "15.0")
         endif()
 
-        # The template below bakes the bundle identifier in at configure
-        # time, so the empty-identifier fallback must be resolved HERE —
-        # the shared fallback further down runs after this configure_file
-        # and would leave an empty CFBundleIdentifier in the plist while
-        # PRODUCT_BUNDLE_IDENTIFIER gets the generated default (a mismatch
-        # installd/pluginkit reject).
-        if ("${AUV3_BUNDLE_IDENTIFIER}" STREQUAL "")
-            string(MAKE_C_IDENTIFIER ${AUV3_OUTPUT_NAME} _ios_outidentifier)
-            string(REPLACE "_" "-" _ios_repout ${_ios_outidentifier})
-            set(AUV3_BUNDLE_IDENTIFIER "org.cleveraudio.wrapper.${_ios_repout}.auv3")
-        endif()
-
         if(AUV3_INSTRUMENT_TYPE STREQUAL "aufx" OR AUV3_INSTRUMENT_TYPE STREQUAL "aumf")
             set(AUV3_TAG "Effects")
+        elseif(AUV3_INSTRUMENT_TYPE STREQUAL "aumi")
+            set(AUV3_TAG "MIDI")
         else()
             set(AUV3_TAG "Synth")
         endif()
