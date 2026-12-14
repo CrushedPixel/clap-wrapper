@@ -23,11 +23,14 @@ plugins with CLAP state. The host supplies the save, overwrite and delete
 controls. Negative numbers select saved sounds. File-based CLAP entries
 must be accessible inside the extension sandbox.
 
-Both `fullState` and `fullStateForDocument` preserve project data. Only an
-explicit AudioToolbox user save and a negative-number recall request the
-preset context. Without `clap.state-context` the wrapper uses ordinary CLAP
-state. Loading a project restores its bytes directly, even if the source
-preset was deleted. A plugin can identify the restored factory slot by
+Project saves and restores through `fullState` and `fullStateForDocument`
+use ordinary `clap.state`, even when the plugin implements `clap.state-context`.
+Only an explicit AudioToolbox user preset save or recall uses
+`CLAP_STATE_CONTEXT_FOR_PRESET`. If the extension is absent, user presets
+also use `clap.state`. A failed contextual operation is never retried.
+
+Loading a project restores its bytes directly, even if the source preset
+was deleted. A plugin can identify the restored factory slot by
 calling `loaded()` during the restore. A subsequent explicit host selection
 loads that preset again.
 
