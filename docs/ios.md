@@ -192,6 +192,27 @@ Optional knobs: `CUSTOM_INFO_PLIST_TEMPLATE` to supply your own
 The host embeds the appex into `PlugIns/` and re-signs itself after
 build.
 
+### Optional main-queue callbacks
+
+The default AUv3 wrapper defers CLAP `on_main_thread()` callbacks during
+playback. Plugins that share main-thread state between their editor and
+lifecycle methods can opt in to main-queue delivery on iOS.
+
+Pass the `IOS_MAIN_QUEUE` flag to `target_add_auv3_wrapper`, or
+`AUV3_IOS_MAIN_QUEUE` to `make_clapfirst_plugins`. The app created by
+`target_add_auv3_standalone_ios_wrapper` inherits the extension's setting.
+The option is off by default and has no effect on macOS.
+
+With this option, the timer can service `request_callback()` during playback.
+State save and restore, render resource allocation and deallocation, and
+inactive parameter flushes run on the main queue. A caller on another thread
+waits for the main queue to finish. Audio rendering stays on the render thread.
+
+Only enable this for plugins that can run `on_main_thread()` concurrently with
+`process()`. A host can deadlock if its main thread waits for a worker making
+one of these synchronous calls. Test session restore, starting and stopping
+playback, and instance removal in the intended hosts before enabling it.
+
 ## Running
 
 Simulator:
