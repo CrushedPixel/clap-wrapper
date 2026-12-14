@@ -2620,22 +2620,22 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   gui->set_scale(plugin, 1.0);
 
   uint32_t w = 0, h = 0;
-  gui->get_size(plugin, &w, &h);
-
-  if (gui->can_resize(plugin))
+  // Keep the original size when the editor declines initial negotiation.
+  if (!gui->get_size(plugin, &w, &h))
   {
-    gui->adjust_size(plugin, &w, &h);
+    gui->destroy(plugin);
+    return NO;
   }
-
-  // Confirm the size to the plugin (matches VST3/AUv2 pattern).
-  gui->set_size(plugin, w, h);
-
   _impl->_guiCreated = true;
   _impl->_guiWidth = w;
   _impl->_guiHeight = h;
+  if (gui->can_resize(plugin))
+    [self setGUISize:w height:h];
+  else
+    [self _setAdjustedGUISize:w height:h];
 
-  if (outWidth) *outWidth = w;
-  if (outHeight) *outHeight = h;
+  if (outWidth) *outWidth = _impl->_guiWidth;
+  if (outHeight) *outHeight = _impl->_guiHeight;
 
   return YES;
 }
@@ -2729,6 +2729,13 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   // misbehaviour.
   auto *gui = _impl->_plugin->_ext._gui;
   if (gui->adjust_size && !gui->adjust_size(_impl->_plugin->_plugin, &width, &height)) return NO;
+  return [self _setAdjustedGUISize:width height:height];
+}
+
+/// Commit an agreed size while the caller holds the CLAP main-thread guard.
+- (BOOL)_setAdjustedGUISize:(uint32_t)width height:(uint32_t)height
+{
+  auto *gui = _impl->_plugin->_ext._gui;
   if (!gui->set_size(_impl->_plugin->_plugin, width, height)) return NO;
 
   // Keep the cached size in step: prepareGUIAndReturnWidth:height: hands it

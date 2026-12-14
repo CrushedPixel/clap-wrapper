@@ -24,6 +24,9 @@ int main()
     [view.view setBoundsSize:NSMakeSize(750, 430)];
     [view viewDidLayout];
     expect(width == 750 && height == 430, "host resize not delivered");
+    gui.adjust_size = [](const clap_plugin_t *, uint32_t *, uint32_t *) { return false; };
+    expect(![view.audioUnit setGUISize:850 height:550] && width == 750 && height == 430,
+           "rejected size was committed");
     [view viewDidDisappear];
     expect(hides == 1 && destroys == 1, "missing hide or teardown");
     puts("PASS rejected parent, show=false, repeat appearance, resize, hide, destroy");
