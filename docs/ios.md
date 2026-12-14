@@ -9,6 +9,46 @@ UI) that you can ship.
 VST3, AUv2, AAX and the RtAudio standalone do not exist on iOS. Do not put
 them into `PLUGIN_FORMATS`.
 
+## Host presets
+
+The iOS and macOS AUv3 wrappers expose factory presets when a CLAP plugin
+implements both preset discovery and preset loading. Mark factory content with
+`CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT`. Factory numbers match the original
+CLAP index positions used by AUv2. Filtering out non-factory entries can
+leave gaps. Keep load keys in stable sort order across releases, for
+example by appending zero-padded numeric keys.
+
+On iOS 13 and macOS 10.15 or newer, AudioToolbox stores user presets for
+plugins with CLAP state. The host supplies the save, overwrite and delete
+controls. Negative numbers select saved sounds by number and name in the
+unit's user library. A host-supplied setting with no matching entry leaves
+the sound unchanged. File-based CLAP entries must be accessible inside the
+extension sandbox.
+
+Project saves and restores through `fullState` and `fullStateForDocument`
+use ordinary `clap.state`, even when the plugin implements `clap.state-context`.
+Only an explicit AudioToolbox user preset save or recall uses
+`CLAP_STATE_CONTEXT_FOR_PRESET`. If the extension is absent, user presets
+also use `clap.state`. A failed contextual operation is never retried.
+
+Loading a project restores its bytes directly, even if the source preset
+was deleted. A plugin can identify the restored factory slot by
+calling `loaded()` during the restore. A subsequent explicit host selection
+loads that preset again. If the store selects a user preset during its own
+save, the wrapper publishes that selection after success without loading the
+sound back into the live project.
+
+The wrapper refreshes parameter values before notifying observers of a
+selection. Observers may read `currentPreset` on another thread. Selections
+made during a notification are delivered in order after the observer returns.
+
+In a macOS tests build, build `auv3-tests` and run `ctest -R auv3-preset`
+to check discovery, selection notifications, parameter ordering and state
+dispatch. The lifecycle test substitutes an in-memory save for the system
+store in its own process. In an iOS host, select a factory preset before
+opening the editor, save an edited sound, then recall it in a fresh instance.
+Save a project with further edits and confirm they survive deleting the preset.
+
 ## Requirements
 
 - macOS with Xcode (a real Xcode install, not just command line tools)

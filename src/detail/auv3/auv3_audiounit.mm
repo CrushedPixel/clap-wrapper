@@ -6,6 +6,7 @@
 #include "auv3_parameters.h"
 #include "auv3_channellayout.h"
 #include "process.h"
+#include "auv3_presets.h"
 
 #include "clap_proxy.h"
 #include "detail/clap/fsutil.h"
@@ -18,6 +19,7 @@
 #include <unistd.h>
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <iostream>
 #include <memory>
 #include <atomic>
@@ -49,6 +51,8 @@ static thread_local bool s_suppressParamObserverEcho = false;
 
 // Forward-declare private methods used by C++ code before the @implementation
 @interface ClapAUv3AudioUnit ()
+/// Records a successful selection without asking the plugin to load it again.
+- (void)_publishPreset:(AUAudioUnitPreset *)preset;
 - (void)_replaceParameterTree;
 - (void)_notifyParameterValuesChanged;
 - (void)_wireParameterObserver;
@@ -90,6 +94,7 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
 
   ~AUv3ImplDetail() override
   {
+    if (_presetIndex) _presetIndex->removeCompletionListener(_presetListener);
     AUV3LOG("~AUv3ImplDetail: destructor entered (plugin=%{public}s)", _plugin ? "valid" : "null");
     if (_plugin)
     {
@@ -106,6 +111,50 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
   std::shared_ptr<Clap::Plugin> _plugin;
   std::unique_ptr<Clap::AUv3::ProcessAdapter> _processAdapter;
   const clap_plugin_descriptor_t *_desc = nullptr;
+
+  /// Shared asynchronous discovery for this descriptor.
+  std::shared_ptr<Clap::PresetIndex> _presetIndex;
+  /// Completion subscription removed before the instance is destroyed.
+  uint64_t _presetListener = 0;
+  /// Transfers discovery notification from the crawler to the main queue.
+  std::atomic<bool> _bankChanged{false};
+  /// State extensions owned by this plugin instance.
+  Clap::AUv3::PresetState _presetState;
+
+  /// Starts discovery independently of whether a host ever opens the editor.
+  void setupPresets(Clap::Library &library)
+  {
+    const auto *plug = _plugin->_plugin;
+    _presetState = {plug, _plugin->_ext._state,
+                    static_cast<const clap_plugin_state_context_t *>(
+                        plug->get_extension(plug, CLAP_EXT_STATE_CONTEXT))};
+    if (!_plugin->supportsPresetLoad()) return;
+    _presetIndex = Clap::PresetIndex::forPlugin(&library, _desc->id);
+    if (_presetIndex)
+      _presetListener = _presetIndex->addCompletionListener([this] { _bankChanged = true; });
+  }
+
+  /// Never wait for a crawl from inside a CLAP callback. A partial index has
+  /// no stable slot numbers until its final sort.
+  void preset_loaded(uint32_t kind, const char *location, const char *key) override
+  {
+    if (!_presetIndex || !_presetIndex->isComplete()) return;
+    size_t index = 0;
+    Clap::PresetEntry entry;
+    if (!_presetIndex->indexOf(kind, location, key, index) || !_presetIndex->presetAt(index, entry))
+      return;
+
+    auto preset = Clap::AUv3::factoryPreset(entry, index);
+    if (!preset) return;
+    auto *operation = Clap::AUv3::PresetOperation::forPlugin(_presetState.plugin);
+    if (operation && !operation->saving)
+    {
+      operation->reported = preset;
+      return;
+    }
+    param_rescan(CLAP_PARAM_RESCAN_VALUES);
+    [_audioUnit _publishPreset:preset];
+  }
 
   // Render-block handshake. The render thread reaches the adapter ONLY
   // through _processAdapterLive; deallocateRenderResources unpublishes it
@@ -317,6 +366,13 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
       // Fire CLAP timers — safe while processing since timer callbacks
       // run on the main thread, not the audio thread.
       self->fireTimers();
+
+      if (self->_bankChanged.exchange(false))
+      {
+        ClapAUv3AudioUnit *au = self->_audioUnit;
+        [au willChangeValueForKey:@"factoryPresets"];
+        [au didChangeValueForKey:@"factoryPresets"];
+      }
 
       // Tell the host that the state it last read is stale. Serviced even
       // while processing: no CLAP plugin call is made here.
@@ -814,6 +870,22 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
       {
         std::lock_guard<std::mutex> lock(_paramCacheMutex);
         for (auto &v : values) _paramValueCache[v.first] = v.second;
+      }
+
+      // AudioToolbox may return the last value written by setFullState:
+      // before consulting the value provider again. Reconcile those parameters
+      // before observers can query them in a currentPreset notification.
+      if (Clap::AUv3::PresetOperation::forPlugin(_presetState.plugin))
+      {
+        const bool suppress = s_suppressParamObserverEcho;
+        s_suppressParamObserverEcho = true;
+        for (const auto &[id, value] : values)
+        {
+          AUParameter *param = [_parameterTree parameterWithAddress:id];
+          if (param && param.value != (AUValue)value)
+            [param setValue:(AUValue)value originator:_parameterObserverToken];
+        }
+        s_suppressParamObserverEcho = suppress;
       }
 
       // Notify host that values changed
@@ -1370,6 +1442,10 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   AUAudioUnitBusArray *_inputBusArray;
   AUAudioUnitBusArray *_outputBusArray;
   BOOL _renderResourcesAllocated;
+  /// Last successful host or plugin selection, independent of subsequent edits.
+  AUAudioUnitPreset *_selectedPreset;
+  /// The front belongs to the active publisher. A nil entry clears the selection.
+  std::deque<AUAudioUnitPreset *> _presetPublications;
 }
 
 - (instancetype)initWithComponentDescription:(AudioComponentDescription)componentDescription
@@ -1522,6 +1598,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 
     AUV3LOG("init: calling plugin->initialize()");
     _impl->_plugin->initialize();
+    _impl->setupPresets(_library);
 
     // Cache the initial latency so the AUv3 host can read it from any thread.
     if (_impl->_plugin->_ext._latency)
@@ -2165,6 +2242,232 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   return YES;
 }
 
+/// A rejected preset selection must not notify observers of a change.
++ (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key
+{
+  if ([key isEqualToString:@"currentPreset"]) return NO;
+  return [super automaticallyNotifiesObserversForKey:key];
+}
+
+/// Return the completed factory list with the same slot numbers as AUv2.
+/// User content is omitted without renumbering subsequent factory entries.
+- (NSArray<AUAudioUnitPreset *> *)factoryPresets
+{
+  if (!_impl) return nil;
+  auto index = _impl->_presetIndex;
+  if (!index || !index->waitUntilComplete(1000)) return nil;
+  const auto entries = index->presets();
+  NSMutableArray *result = [NSMutableArray arrayWithCapacity:entries.size()];
+  for (size_t i = 0; i < entries.size(); ++i)
+  {
+    auto preset = Clap::AUv3::factoryPreset(entries[i], i);
+    if (preset) [result addObject:preset];
+  }
+  return result.count ? result : nil;
+}
+
+/// The base class manages the user library on systems that provide it.
+- (BOOL)supportsUserPresets
+{
+  if (@available(macOS 10.15, iOS 13.0, *)) return _impl && _impl->_presetState.state;
+  return NO;
+}
+
+/// Only an explicit user save can narrow fullState to a reusable sound.
+- (BOOL)saveUserPreset:(AUAudioUnitPreset *)preset
+                 error:(NSError **)outError API_AVAILABLE(macos(10.15), ios(13.0))
+{
+#if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
+  if (!NSThread.isMainThread)
+  {
+    __block NSError *error = nil;
+    __block BOOL saved;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      saved = [self saveUserPreset:preset error:&error];
+    });
+    if (!saved && outError) *outError = error;
+    return saved;
+  }
+#endif
+  if (!_impl || !_impl->_presetState.state) return [super saveUserPreset:preset error:outError];
+  AUAudioUnitPreset *selection;
+  {
+    Clap::AUv3::PresetOperation save(_impl->_presetState.plugin, preset);
+    if (![super saveUserPreset:preset error:outError]) return NO;
+    selection = save.reported;
+  }
+  if (selection) [self _publishPreset:selection];
+  return YES;
+}
+
+/// Return a snapshot so callers can edit a name without renaming the selection.
+- (AUAudioUnitPreset *)currentPreset
+{
+  AUAudioUnitPreset *selected;
+  @synchronized(self)
+  {
+    selected = _selectedPreset;
+  }
+  return Clap::AUv3::copyPreset(selected);
+}
+
+/// The first caller drains all queued selections. KVO observers may read on
+/// another thread or select another preset before the notification returns.
+- (void)_publishPreset:(AUAudioUnitPreset *)preset
+{
+  auto next = Clap::AUv3::copyPreset(preset);
+  @synchronized(self)
+  {
+    auto previous = _presetPublications.empty() ? _selectedPreset : _presetPublications.back();
+    if (!previous && !next) return;
+    if (previous && next && previous.number == next.number && [previous.name isEqualToString:next.name])
+      return;
+    _presetPublications.push_back(next);
+    if (_presetPublications.size() > 1) return;
+  }
+
+  for (;;)
+  {
+    [self willChangeValueForKey:@"currentPreset"];
+    @synchronized(self)
+    {
+      _selectedPreset = next;
+    }
+    [self didChangeValueForKey:@"currentPreset"];
+
+    @synchronized(self)
+    {
+      _presetPublications.pop_front();
+      if (_presetPublications.empty()) return;
+      next = _presetPublications.front();
+    }
+  }
+}
+
+/// Restore a snapshot through the standard AU setter and refresh CLAP values.
+/// A plugin-reported factory slot survives a document restore, while a user
+/// selection keeps its own identity even if it was derived from a factory sound.
+- (void)_restoreState:(NSDictionary<NSString *, id> *)state userPreset:(AUAudioUnitPreset *)preset
+{
+  NSData *data = state[@"clapState"];
+  if (data && ![data isKindOfClass:NSData.class])
+  {
+    AUV3ERR("setFullState (restore): invalid clapState data");
+    return;
+  }
+  // The opaque chunk already includes the parameters. Let AudioToolbox restore
+  // its bookkeeping without sending duplicate parameter writes to the plugin.
+  const bool suppress = s_suppressParamObserverEcho;
+  if (data && _impl && _impl->_presetState.state) s_suppressParamObserverEcho = true;
+  @try
+  {
+    [super setFullState:state];
+  }
+  @finally
+  {
+    s_suppressParamObserverEcho = suppress;
+  }
+
+  if (!_impl || !_impl->_plugin || !_impl->_presetState.state || !data)
+  {
+    AUV3LOG("setFullState (restore): no CLAP state to load");
+    [self _publishPreset:nil];
+    return;
+  }
+
+  AUV3LOG("setFullState (restore): loading %zu bytes of CLAP state", (size_t)data.length);
+  Clap::StateMemento chunk;
+  chunk.setData(static_cast<const uint8_t *>(data.bytes), data.length);
+  AUAudioUnitPreset *selection = preset;
+  {
+    auto guard = _impl->_plugin->AlwaysMainThread();
+    Clap::AUv3::PresetOperation load(_impl->_presetState.plugin);
+    _impl->prepareParameterChangesForLoad();
+    const bool loaded = _impl->_presetState.load(chunk, preset != nil);
+    _impl->param_rescan(CLAP_PARAM_RESCAN_VALUES);
+    if (!loaded)
+    {
+      AUV3LOG("setFullState (restore): CLAP state load returned false");
+      return;
+    }
+    if (!selection) selection = load.reported;
+  }
+  [self _publishPreset:selection];
+  AUV3LOG("setFullState (restore): completed");
+}
+
+/// Resolve the AU number. Publish a successful factory load only once, even
+/// when the plugin calls loaded() synchronously before returning to us.
+- (void)setCurrentPreset:(AUAudioUnitPreset *)preset
+{
+#if TARGET_OS_IOS && CLAP_WRAPPER_AUV3_MAIN_QUEUE
+  if (!NSThread.isMainThread)
+  {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      self.currentPreset = preset;
+    });
+    return;
+  }
+#endif
+  if (!_impl || !_impl->_plugin) return;
+  if (!preset)
+  {
+    [self _publishPreset:nil];
+    return;
+  }
+  if (preset.number < 0)
+  {
+    if (@available(macOS 10.15, iOS 13.0, *))
+    {
+      if (!self.supportsUserPresets) return;
+
+      // A store may select the sound it just captured. Reading that sound back
+      // would replace the live project with its preset-only representation.
+      auto *operation = Clap::AUv3::PresetOperation::forPlugin(_impl->_presetState.plugin);
+      if (operation && operation->saving && [operation->saving.name isEqualToString:preset.name])
+      {
+        operation->reported = Clap::AUv3::copyPreset(preset);
+        return;
+      }
+
+      // A host can supply a negative number for its own settings. AudioToolbox
+      // on macOS may raise an exception if the preset has no backing file.
+      for (AUAudioUnitPreset *stored in self.userPresets)
+      {
+        if (stored.number != preset.number || ![stored.name isEqualToString:preset.name]) continue;
+        NSError *error = nil;
+        NSDictionary *state = [self presetStateFor:stored error:&error];
+        if (!state[@"clapState"])
+        {
+          AUV3ERR("Cannot load user preset %ld: %{public}@", (long)stored.number, error);
+          return;
+        }
+        [self _restoreState:state userPreset:stored];
+        return;
+      }
+    }
+    return;
+  }
+
+  auto index = _impl->_presetIndex;
+  Clap::PresetEntry entry;
+  if (!index || !index->waitUntilComplete(1000) || !index->presetAt(preset.number, entry)) return;
+  preset = Clap::AUv3::factoryPreset(entry, preset.number);
+  if (!preset) return;
+  {
+    auto guard = _impl->_plugin->AlwaysMainThread();
+    Clap::AUv3::PresetOperation load(_impl->_presetState.plugin);
+    _impl->prepareParameterChangesForLoad();
+    const bool loaded = _impl->_plugin->loadPresetFromLocation(
+        entry.locationKind, entry.location.empty() ? nullptr : entry.location.c_str(),
+        entry.loadKey.empty() ? nullptr : entry.loadKey.c_str());
+    // Drop stale cached edits even if the plugin refused the load.
+    _impl->param_rescan(CLAP_PARAM_RESCAN_VALUES);
+    if (!loaded) return;
+  }
+  [self _publishPreset:preset];
+}
+
 // --- State save/restore ---
 
 - (NSDictionary<NSString *, id> *)fullState
@@ -2177,7 +2480,10 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   {
     Clap::StateMemento chunk;
     auto mainGuard = _impl->_plugin->AlwaysMainThread();
-    if (_impl->_plugin->_ext._state->save(_impl->_plugin->_plugin, chunk))
+    // A DAW may use fullState for its projects. AudioToolbox calls this
+    // getter synchronously from saveUserPreset when saving a reusable sound.
+    auto *operation = Clap::AUv3::PresetOperation::forPlugin(_impl->_presetState.plugin);
+    if (_impl->_presetState.save(chunk, operation && operation->saving))
     {
       NSData *clapState = [NSData dataWithBytes:chunk.data() length:chunk.size()];
       state[@"clapState"] = clapState;
@@ -2195,50 +2501,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 - (void)setFullState:(NSDictionary<NSString *, id> *)fullState
 {
   AUV3LOG("setFullState (restore): entered");
-  [super setFullState:fullState];
-
-  if (_impl && _impl->_plugin && _impl->_plugin->_ext._state)
-  {
-    NSData *clapState = fullState[@"clapState"];
-    if (clapState)
-    {
-      AUV3LOG("setFullState (restore): loading %zu bytes of CLAP state", (size_t)[clapState length]);
-      Clap::StateMemento chunk;
-      chunk.setData((const uint8_t *)[clapState bytes], [clapState length]);
-      auto mainGuard = _impl->_plugin->AlwaysMainThread();
-      _impl->prepareParameterChangesForLoad();
-      _impl->_plugin->_ext._state->load(_impl->_plugin->_plugin, chunk);
-
-      // Refresh the parameter cache after state restore — all values may have
-      // changed. Collect first so the lock is not held across get_value() calls.
-      if (_impl->_plugin->_ext._params)
-      {
-        auto *params = _impl->_plugin->_ext._params;
-        auto *plug = _impl->_plugin->_plugin;
-        std::vector<std::pair<clap_id, double>> values;
-        uint32_t numParams = params->count(plug);
-        values.reserve(numParams);
-        for (uint32_t i = 0; i < numParams; ++i)
-        {
-          clap_param_info_t info;
-          if (params->get_info(plug, i, &info))
-          {
-            double value = 0;
-            if (params->get_value(plug, info.id, &value)) values.emplace_back(info.id, value);
-          }
-        }
-        {
-          std::lock_guard<std::mutex> lock(_impl->_paramCacheMutex);
-          for (auto &v : values) _impl->_paramValueCache[v.first] = v.second;
-        }
-      }
-      AUV3LOG("setFullState (restore): completed");
-    }
-    else
-    {
-      AUV3LOG("setFullState (restore): no clapState key in dictionary");
-    }
-  }
+  [self _restoreState:fullState userPreset:nil];
 }
 
 // --- Render resources ---
