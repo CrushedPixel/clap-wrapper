@@ -6,7 +6,7 @@ static AUAudioUnitViewConfiguration *proposal(CGFloat w, CGFloat h)
   return [[AUAudioUnitViewConfiguration alloc] initWithWidth:w height:h hostHasController:NO];
 }
 
-/// Exercise selection before creation, fallback and negotiation off the UI thread.
+/// Exercise initial selection, worker fallback and negotiation across presentations.
 static void runTest(ClapAUv3ViewController *view, UIWindow *window)
 {
   auto unit = view.audioUnit;
@@ -54,8 +54,26 @@ static void runTest(ClapAUv3ViewController *view, UIWindow *window)
       expect(false, "query recreated a hidden editor");
       return false;
     };
-    expect(![unit supportedViewConfigurations:@[small, large]].count, "hidden editor fallback");
-    puts("PASS early selection, fallback, attached layout, worker calls and hidden editor");
+    // Repeat the proposals separately and in a new order before reattaching the view.
+    auto other = [[AUAudioUnitViewConfiguration alloc] initWithWidth:335 height:170 hostHasController:YES];
+    expect([unit supportedViewConfigurations:@[proposal(335, 170)]].count == 1, "lost compact on reopen");
+    expect([unit supportedViewConfigurations:@[proposal(380, 250)]].count == 1, "lost expanded on reopen");
+    auto modes = [unit supportedViewConfigurations:@[small, other, large]];
+    expect(modes.count == 2 && [modes containsIndex:0] && [modes containsIndex:2],
+           "wrong indices for reordered proposals");
+    expect(![unit supportedViewConfigurations:@[proposal(301, 141)]].count, "unseen hidden proposal");
+    [unit supportedViewConfigurations:@[small, large]];
+    [unit selectViewConfiguration:large];
+
+    // The new rounding rule rejects the old compact width once the GUI is live.
+    gui.create = gui.is_api_supported;
+    [view viewDidAppear:NO];
+    expect(CGSizeEqualToSize(view.preferredContentSize, CGSizeMake(380, 250)),
+           "lost selection made before reopening");
+    expect(![unit supportedViewConfigurations:@[small]].count, "stale compact answer after reattachment");
+    [view viewDidDisappear:NO];
+    expect(![unit supportedViewConfigurations:@[small]].count, "rejected size survived dismissal");
+    puts("PASS early selection, fallback, attached layout, worker calls and editor reopening");
     exit(0);
   });
 }

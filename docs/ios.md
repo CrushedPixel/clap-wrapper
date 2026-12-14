@@ -121,6 +121,12 @@ which modes to offer and when to switch between them. An unsupported
 selection falls back to the largest proposal. A selection made before
 the GUI exists is applied when it is prepared.
 
+When a host negotiates again after dismissal, the audio unit remembers
+recently validated sizes without recreating the CLAP GUI. It matches the
+width, height and host control surface, then ranks the current proposals in
+the order the host supplied. Unknown sizes remain unsupported while the
+editor is closed. A live editor validates each proposal again.
+
 By default, a worker query returns the documented empty set (largest
 presentation) and a worker selection is applied asynchronously on main.
 For builds with main-queue delivery enabled, workers wait for the full
