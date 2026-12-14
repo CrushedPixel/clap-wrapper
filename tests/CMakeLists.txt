@@ -5,12 +5,6 @@ if (APPLE)
     add_subdirectory(clap-macos-embedded)
 endif()
 
-# Run the iOS sizing logic against Core Audio on the build Mac without an app or device.
 if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    add_executable(auv3-view-configurations auv3/view_configurations.mm)
-    set_target_properties(auv3-view-configurations PROPERTIES OBJCXX_STANDARD 17)
-    target_compile_options(auv3-view-configurations PRIVATE -fobjc-arc)
-    target_include_directories(auv3-view-configurations PRIVATE ../src)
-    target_link_libraries(auv3-view-configurations PRIVATE clap "-framework CoreAudioKit" "-framework Foundation")
-    add_custom_target(check-auv3-view-configurations COMMAND auv3-view-configurations)
+    add_subdirectory(auv3)
 endif()

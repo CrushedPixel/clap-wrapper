@@ -80,7 +80,16 @@ On iOS, the wrapper implements [`supportedViewConfigurations`](https://developer
 and `selectViewConfiguration`. A host such as GarageBand can offer compact
 and full-screen frames. The wrapper reports every frame that can contain
 the editor, with or without the host's own controls. The host decides
-which modes to offer and when to switch between them.
+which modes to offer and when to switch between them. An unsupported
+selection falls back to the largest proposal. A selection made before
+the GUI exists is applied when it is prepared.
+
+By default, a worker query returns the documented empty set (largest
+presentation) and a worker selection is applied asynchronously on main.
+For builds with main-queue delivery enabled, workers wait for the full
+GUI query and selection on main. The host must keep that queue available.
+Run `sh tests/auv3/ios/run.sh` with a booted simulator and `CLAP_SDK_ROOT`
+set to exercise UIKit negotiation and worker calls.
 
 For a fixed editor, the wrapper checks the current size. For a resizable
 editor, implement `gui->adjust_size()` to return a usable size in whole

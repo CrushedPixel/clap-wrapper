@@ -40,6 +40,13 @@ int main()
     expect(!sizeForViewConfiguration(view(639, 315), &plugin, &gui, current), "fixed editor too wide");
     expect(supportedViewConfigurations(@[], &plugin, &gui, current).count == 0, "empty list");
 
+    expect(selectedConfiguration(modes, fixed, view(667, 202)) == modes[1],
+           "unsupported host mode must fall back to largest");
+    expect(selectedConfiguration(modes, fixed, view(640, 300)) == modes[3],
+           "equivalent configuration object was rejected");
+    expect(selectedConfiguration(modes, [NSIndexSet indexSet], modes[3]) == modes[1],
+           "empty response must fall back to largest");
+
     // A flexible editor can use compact and expanded modes with or without a keyboard.
     gui.can_resize = [](const clap_plugin_t *) { return true; };
     gui.adjust_size = [](const clap_plugin_t *, uint32_t *, uint32_t *) { return true; };

@@ -32,7 +32,7 @@ inline std::optional<EditorSize> sizeForViewConfiguration(AUAudioUnitViewConfigu
     // and let adjust_size apply the plugin's aspect ratio and size limits.
     if (width != 0) size.width = static_cast<uint32_t>(width);
     if (height != 0) size.height = static_cast<uint32_t>(height);
-    if (!gui->adjust_size(plugin, &size.width, &size.height)) return std::nullopt;
+    if (!gui->adjust_size || !gui->adjust_size(plugin, &size.width, &size.height)) return std::nullopt;
   }
 
   // Fixed or constrained editors can leave unused space on either axis.
@@ -40,6 +40,36 @@ inline std::optional<EditorSize> sizeForViewConfiguration(AUAudioUnitViewConfigu
       (height != 0 && size.height > height))
     return std::nullopt;
   return size;
+}
+
+/// Use the host's largest presentation when it selects an unadvertised mode.
+/// The host may pass a fresh object with the same dimensions and controller.
+inline AUAudioUnitViewConfiguration *selectedConfiguration(
+    NSArray<AUAudioUnitViewConfiguration *> *proposals, NSIndexSet *supported,
+    AUAudioUnitViewConfiguration *requested)
+{
+  if (!proposals.count) return requested;
+  AUAudioUnitViewConfiguration *largest = nil;
+  double bestArea = -1;
+  for (NSUInteger i = 0; i < proposals.count; ++i)
+  {
+    auto item = proposals[i];
+    if ([supported containsIndex:i] && item.width == requested.width &&
+        item.height == requested.height && item.hostHasController == requested.hostHasController)
+      return item;
+
+    // Unconstrained axes impose no limit on the editor.
+    if (!(item.width >= 0 && item.width <= UINT32_MAX && item.height >= 0 && item.height <= UINT32_MAX))
+      continue;
+    const double area = (item.width > 0 ? item.width : UINT32_MAX) *
+                        (item.height > 0 ? item.height : UINT32_MAX);
+    if (area > bestArea)
+    {
+      bestArea = area;
+      largest = item;
+    }
+  }
+  return largest;
 }
 
 /// Preserve the original host indices, including repeated sizes.
