@@ -2457,14 +2457,22 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
         operation->reported = Clap::AUv3::copyPreset(preset);
         return;
       }
-      NSError *error = nil;
-      NSDictionary *state = [self presetStateFor:preset error:&error];
-      if (!state[@"clapState"])
+
+      // A host can supply a negative number for its own settings. AudioToolbox
+      // on macOS may raise an exception if the preset has no backing file.
+      for (AUAudioUnitPreset *stored in self.userPresets)
       {
-        AUV3ERR("Cannot load user preset %ld: %{public}@", (long)preset.number, error);
+        if (stored.number != preset.number || ![stored.name isEqualToString:preset.name]) continue;
+        NSError *error = nil;
+        NSDictionary *state = [self presetStateFor:stored error:&error];
+        if (!state[@"clapState"])
+        {
+          AUV3ERR("Cannot load user preset %ld: %{public}@", (long)stored.number, error);
+          return;
+        }
+        [self _restoreState:state userPreset:stored];
         return;
       }
-      [self _restoreState:state userPreset:preset];
     }
     return;
   }

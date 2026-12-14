@@ -235,9 +235,26 @@ static void (^observeSelection)(AUAudioUnit *);
 @end
 
 @implementation TestUnit
+/// Only objects from the native library have an associated file.
+- (NSArray<AUAudioUnitPreset *> *)userPresets
+{
+  auto user = [AUAudioUnitPreset new];
+  user.name = @"User";
+  user.number = -1;
+  auto missing = [AUAudioUnitPreset new];
+  missing.name = @"Missing";
+  missing.number = -2;
+  // Simulate file metadata on the objects returned by the library.
+  for (auto item in @[ user, missing ])
+    objc_setAssociatedObject(item, @selector(userPresets), @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  return @[ user, missing ];
+}
+
 /// Simulate one accessible user preset and one missing preset.
 - (NSDictionary *)presetStateFor:(AUAudioUnitPreset *)preset error:(NSError **)error
 {
+  expect(objc_getAssociatedObject(preset, @selector(userPresets)) != nil,
+         "lookup without a backing file");
   if (preset.number == -1) return @{@"clapState" : [NSData dataWithBytes:"x" length:1]};
   if (error)
     *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
@@ -463,7 +480,13 @@ int main()
       expect(
           presetLoads == 1 && projectLoads == 2 && notifications == 3 && unit.currentPreset.number == -1,
           "user restore bypassed the preset context or lost its selection");
+      // Host settings can share a number or a name with a stored sound.
+      preset.name = @"Host setting";
+      unit.currentPreset = preset;
+      preset.name = @"User";
       preset.number = -2;
+      unit.currentPreset = preset;
+      preset.name = @"Missing";
       unit.currentPreset = preset;
       expect(notifications == 3 && unit.currentPreset.number == -1 && value == 0.5 && presetLoads == 1,
              "failed user lookup changed selection or sound");
