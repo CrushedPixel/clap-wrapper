@@ -108,6 +108,9 @@ inline AUAudioUnitViewConfiguration *selectedConfiguration(
 }
 
 /// Recently validated sizes for one AU, queried only on the main thread.
+/// GarageBand can ask about compact and fullscreen sizes separately. The last
+/// index set then describes only one mode, so remember both proposals by value
+/// and return indices into the array supplied with each new query.
 class ViewSizeHistory
 {
   /// Hosts can recreate and reorder the proposals on each presentation.
