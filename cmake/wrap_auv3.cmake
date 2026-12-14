@@ -1,5 +1,9 @@
 
 function(target_add_auv3_wrapper)
+    set(options
+            IOS_MAIN_QUEUE  # iOS only. Serialize AUv3 state and lifecycle calls on main
+                            # and allow CLAP main-thread callbacks during playback.
+    )
     set(oneValueArgs
             TARGET
             OUTPUT_NAME
@@ -30,7 +34,11 @@ function(target_add_auv3_wrapper)
             MACOS_EMBEDDED_CLAP_LOCATION
             MACOSX_EMBEDDED_CLAP_LOCATION
             )
-    cmake_parse_arguments(AUV3 "IOS_MAIN_QUEUE" "${oneValueArgs}" "" ${ARGN})
+    cmake_parse_arguments(AUV3 "${options}" "${oneValueArgs}" "" ${ARGN})
+
+    if (AUV3_IOS_MAIN_QUEUE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        message(WARNING "Ignoring IOS_MAIN_QUEUE for ${AUV3_TARGET}. Main-queue delivery is available only on iOS.")
+    endif()
 
     if (NOT DEFINED AUV3_MACOS_EMBEDDED_CLAP_LOCATION AND DEFINED AUV3_MACOSX_EMBEDDED_CLAP_LOCATION)
         set(AUV3_MACOS_EMBEDDED_CLAP_LOCATION ${AUV3_MACOSX_EMBEDDED_CLAP_LOCATION})

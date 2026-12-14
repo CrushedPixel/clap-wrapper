@@ -23,6 +23,10 @@
 # in self contained standalone assembled items.
 
 function(make_clapfirst_plugins)
+    set(options
+            AUV3_IOS_MAIN_QUEUE  # iOS only. Serialize AUv3 state and lifecycle calls on main
+                                 # and allow CLAP main-thread callbacks during playback.
+    )
     set(oneValueArgs
             TARGET_NAME   # name of the output target. It will be postpended _clap, _vst3, _all
             IMPL_TARGET   # name of the target you set up with your static library
@@ -68,7 +72,7 @@ function(make_clapfirst_plugins)
             STANDALONE_CONFIGURATIONS # standalone configuration. This is a list of target names and clap ids
             STANDALONE_URL_SCHEMES # url schemes a link opens every standalone with (URL_SCHEMES)
     )
-    cmake_parse_arguments(C1ST "AUV3_IOS_MAIN_QUEUE" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+    cmake_parse_arguments(C1ST "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
     if (DEFINED C1ST_COPY_AFTER_BUILD)
         set(CLAP_WRAPPER_COPY_AFTER_BUILD ${C1ST_COPY_AFTER_BUILD})
