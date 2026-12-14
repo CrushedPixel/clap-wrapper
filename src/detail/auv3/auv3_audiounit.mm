@@ -1376,6 +1376,8 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   NSArray<AUAudioUnitViewConfiguration *> *_viewProposals;
   /// Original indices returned by the most recent query.
   NSIndexSet *_supportedProposals;
+  /// Validated sizes survive dismissal so the host can negotiate before reattaching.
+  Clap::AUv3::ViewSizeHistory _viewSizes;
   /// Last requested presentation awaiting GUI preparation on the main queue.
   AUAudioUnitViewConfiguration *_pendingView;
 #endif
@@ -2805,16 +2807,18 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   // Without main-queue opt-in, a worker cannot call UIKit or wait for the UI.
   // The documented empty result requests the host's largest configuration.
   NSIndexSet *supported = [NSIndexSet indexSet];
-  // A loaded view with a destroyed editor has disappeared. Only an actual
-  // presentation should recreate its native resources.
-  if (configurations.count && NSThread.isMainThread &&
-      (_impl->_guiCreated || !_factoryViewController.isViewLoaded) &&
-      [_factoryViewController _ensureGUIPrepared])
+  if (configurations.count && NSThread.isMainThread)
   {
-    auto mainGuard = _impl->_plugin->AlwaysMainThread();
-    supported = Clap::AUv3::supportedViewConfigurations(configurations, _impl->_plugin->_plugin,
-                                                        _impl->_plugin->_ext._gui,
-                                                        {_impl->_guiWidth, _impl->_guiHeight});
+    // Hosts can query again before the view appears. Never recreate the
+    // CLAP GUI or invoke its sizing callbacks just to answer a hidden query.
+    const bool closed = !_impl->_guiCreated && _factoryViewController.isViewLoaded;
+    if (closed || [_factoryViewController _ensureGUIPrepared])
+    {
+      auto mainGuard = _impl->_plugin->AlwaysMainThread();
+      supported = Clap::AUv3::supportedViewConfigurations(
+          configurations, _impl->_plugin->_plugin, closed ? nullptr : _impl->_plugin->_ext._gui,
+          {_impl->_guiWidth, _impl->_guiHeight}, &_viewSizes);
+    }
   }
   @synchronized(self)
   {

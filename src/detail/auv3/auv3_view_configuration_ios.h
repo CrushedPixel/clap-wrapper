@@ -2,7 +2,11 @@
 
 #include <clap/ext/gui.h>
 #import <CoreAudioKit/CoreAudioKit.h>
+#include <algorithm>
 #include <optional>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 namespace Clap::AUv3
 {
@@ -103,13 +107,50 @@ inline AUAudioUnitViewConfiguration *selectedConfiguration(
   return largest;
 }
 
+/// Recently validated sizes for one AU, queried only on the main thread.
+class ViewSizeHistory
+{
+  /// Hosts can recreate and reorder the proposals on each presentation.
+  using Proposal = std::tuple<CGFloat, CGFloat, bool>;
+  /// Keep the adjusted dimensions for proposals with an unconstrained axis.
+  std::vector<std::pair<Proposal, EditorSize>> _sizes;
+
+ public:
+  /// Reuse a known size while the CLAP GUI is closed. A live GUI always revalidates it.
+  std::optional<EditorSize> resolve(AUAudioUnitViewConfiguration *config, const clap_plugin_t *plugin,
+                                    const clap_plugin_gui_t *gui, EditorSize current)
+  {
+    const Proposal key{config.width, config.height, config.hostHasController != NO};
+    const auto found = std::find_if(_sizes.begin(), _sizes.end(),
+                                    [&](const auto &entry) { return entry.first == key; });
+    if (!gui)
+    {
+      if (found == _sizes.end()) return std::nullopt;
+      return found->second;
+    }
+
+    // Drop stale answers even when the editor now rejects a previously valid size.
+    if (found != _sizes.end()) _sizes.erase(found);
+    auto size = sizeForViewConfiguration(config, plugin, gui, current);
+    if (size)
+    {
+      // Bound the history even if a resizable host proposes every intermediate frame.
+      if (_sizes.size() == 16) _sizes.erase(_sizes.begin());
+      _sizes.emplace_back(key, *size);
+    }
+    return size;
+  }
+};
+
 /// Preserve the original host indices, including repeated sizes.
+/// A closed editor supplies its history and a null GUI.
 inline NSIndexSet *supportedViewConfigurations(NSArray<AUAudioUnitViewConfiguration *> *configs,
                                                const clap_plugin_t *plugin, const clap_plugin_gui_t *gui,
-                                               EditorSize current)
+                                               EditorSize current, ViewSizeHistory *history = nullptr)
 {
   return [configs
       indexesOfObjectsPassingTest:^BOOL(AUAudioUnitViewConfiguration *config, NSUInteger, BOOL *) {
+        if (history) return history->resolve(config, plugin, gui, current).has_value();
         return sizeForViewConfiguration(config, plugin, gui, current).has_value();
       }];
 }
