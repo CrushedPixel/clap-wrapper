@@ -3049,9 +3049,9 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   // A plugin that rounded up during negotiation must still fit on layout.
   if (_impl->_plugin->_ext._gui->adjust_size)
   {
-    auto size = Clap::AUv3::adjustedViewSize(width, height, _impl->_plugin->_plugin,
-                                            _impl->_plugin->_ext._gui,
-                                            {_impl->_guiWidth, _impl->_guiHeight});
+    auto size =
+        Clap::AUv3::adjustedViewSize(width, height, _impl->_plugin->_plugin, _impl->_plugin->_ext._gui,
+                                     {_impl->_guiWidth, _impl->_guiHeight});
     if (!size) return NO;
     return [self _setAdjustedGUISize:size->width height:size->height];
   }
