@@ -14,15 +14,15 @@ struct PresetOperation
   PresetOperation *previous = current;
   /// Plugin whose state is being read or replaced.
   const clap_plugin_t *plugin;
-  /// True only while AudioToolbox asks for a reusable user preset.
-  bool saving;
-  /// Slot identified by CLAP loaded() while the restore is in progress.
+  /// Object being saved, including any number normalization by AudioToolbox.
+  AUAudioUnitPreset *saving;
+  /// Selection reported synchronously during a save or restore.
   AUAudioUnitPreset *reported = nil;
   /// Innermost operation on the current thread.
   inline static thread_local PresetOperation *current = nullptr;
 
   /// Limit the scope to the synchronous AU or CLAP call.
-  explicit PresetOperation(const clap_plugin_t *plugin, bool saving = false)
+  explicit PresetOperation(const clap_plugin_t *plugin, AUAudioUnitPreset *saving = nil)
     : plugin(plugin), saving(saving)
   {
     current = this;

@@ -19,6 +19,7 @@
 #include <unistd.h>
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <iostream>
 #include <memory>
 #include <atomic>
@@ -1443,6 +1444,8 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   BOOL _renderResourcesAllocated;
   /// Last successful host or plugin selection, independent of subsequent edits.
   AUAudioUnitPreset *_selectedPreset;
+  /// The front belongs to the active publisher. A nil entry clears the selection.
+  std::deque<AUAudioUnitPreset *> _presetPublications;
 }
 
 - (instancetype)initWithComponentDescription:(AudioComponentDescription)componentDescription
@@ -2287,31 +2290,57 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   }
 #endif
   if (!_impl || !_impl->_presetState.state) return [super saveUserPreset:preset error:outError];
-  Clap::AUv3::PresetOperation save(_impl->_presetState.plugin, true);
-  return [super saveUserPreset:preset error:outError];
+  AUAudioUnitPreset *selection;
+  {
+    Clap::AUv3::PresetOperation save(_impl->_presetState.plugin, preset);
+    if (![super saveUserPreset:preset error:outError]) return NO;
+    selection = save.reported;
+  }
+  if (selection) [self _publishPreset:selection];
+  return YES;
 }
 
 /// Return a snapshot so callers can edit a name without renaming the selection.
 - (AUAudioUnitPreset *)currentPreset
 {
+  AUAudioUnitPreset *selected;
   @synchronized(self)
   {
-    return Clap::AUv3::copyPreset(_selectedPreset);
+    selected = _selectedPreset;
   }
+  return Clap::AUv3::copyPreset(selected);
 }
 
-/// Serialize the comparison and KVO pair after the parameter cache is consistent.
+/// The first caller drains all queued selections. KVO observers may read on
+/// another thread or select another preset before the notification returns.
 - (void)_publishPreset:(AUAudioUnitPreset *)preset
 {
+  auto next = Clap::AUv3::copyPreset(preset);
   @synchronized(self)
   {
-    if (!_selectedPreset && !preset) return;
-    if (_selectedPreset && preset && _selectedPreset.number == preset.number &&
-        [_selectedPreset.name isEqualToString:preset.name])
+    auto previous = _presetPublications.empty() ? _selectedPreset : _presetPublications.back();
+    if (!previous && !next) return;
+    if (previous && next && previous.number == next.number && [previous.name isEqualToString:next.name])
       return;
+    _presetPublications.push_back(next);
+    if (_presetPublications.size() > 1) return;
+  }
+
+  for (;;)
+  {
     [self willChangeValueForKey:@"currentPreset"];
-    _selectedPreset = Clap::AUv3::copyPreset(preset);
+    @synchronized(self)
+    {
+      _selectedPreset = next;
+    }
     [self didChangeValueForKey:@"currentPreset"];
+
+    @synchronized(self)
+    {
+      _presetPublications.pop_front();
+      if (_presetPublications.empty()) return;
+      next = _presetPublications.front();
+    }
   }
 }
 
@@ -2391,6 +2420,15 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
     if (@available(macOS 10.15, iOS 13.0, *))
     {
       if (!self.supportsUserPresets) return;
+
+      // A store may select the sound it just captured. Reading that sound back
+      // would replace the live project with its preset-only representation.
+      auto *operation = Clap::AUv3::PresetOperation::forPlugin(_impl->_presetState.plugin);
+      if (operation && operation->saving && [operation->saving.name isEqualToString:preset.name])
+      {
+        operation->reported = Clap::AUv3::copyPreset(preset);
+        return;
+      }
       NSError *error = nil;
       NSDictionary *state = [self presetStateFor:preset error:&error];
       if (!state[@"clapState"])
