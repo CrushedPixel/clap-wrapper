@@ -32,10 +32,18 @@ also use `clap.state`. A failed contextual operation is never retried.
 Loading a project restores its bytes directly, even if the source preset
 was deleted. A plugin can identify the restored factory slot by
 calling `loaded()` during the restore. A subsequent explicit host selection
-loads that preset again.
+loads that preset again. If the store selects a user preset during its own
+save, the wrapper publishes that selection after success without loading the
+sound back into the live project.
+
+The wrapper refreshes parameter values before notifying observers of a
+selection. Observers may read `currentPreset` on another thread. Selections
+made during a notification are delivered in order after the observer returns.
 
 In a macOS tests build, build `auv3-tests` and run `ctest -R auv3-preset`
-to check discovery, selection notifications and state dispatch. In an iOS host, select a factory preset before
+to check discovery, selection notifications, parameter ordering and state
+dispatch. The lifecycle test substitutes an in-memory save for the system
+store in its own process. In an iOS host, select a factory preset before
 opening the editor, save an edited sound, then recall it in a fresh instance.
 Save a project with further edits and confirm they survive deleting the preset.
 

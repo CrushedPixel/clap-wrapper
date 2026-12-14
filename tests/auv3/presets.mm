@@ -41,9 +41,8 @@ static void testState()
 {
   constexpr bool project = false;
   constexpr bool userPreset = true;
-  clap_plugin_state_t state{
-      [](const clap_plugin_t *, const clap_ostream_t *) { return true; },
-      [](const clap_plugin_t *, const clap_istream_t *) { return true; }};
+  clap_plugin_state_t state{[](const clap_plugin_t *, const clap_ostream_t *) { return true; },
+                            [](const clap_plugin_t *, const clap_istream_t *) { return true; }};
   PresetState storage{nullptr, &state, nullptr};
   expect(storage.save(nullptr, userPreset) && storage.load(nullptr, userPreset),
          "Missing preset extension did not fall back to clap.state");
@@ -51,11 +50,13 @@ static void testState()
   // Model a plugin that can accept or reject a user preset operation.
   static bool acceptPreset = true;
   clap_plugin_state_context_t context{
-      [](const clap_plugin_t *, const clap_ostream_t *, uint32_t type) {
+      [](const clap_plugin_t *, const clap_ostream_t *, uint32_t type)
+      {
         expect(type == CLAP_STATE_CONTEXT_FOR_PRESET, "Wrong save context");
         return acceptPreset;
       },
-      [](const clap_plugin_t *, const clap_istream_t *, uint32_t type) {
+      [](const clap_plugin_t *, const clap_istream_t *, uint32_t type)
+      {
         expect(type == CLAP_STATE_CONTEXT_FOR_PRESET, "Wrong load context");
         return acceptPreset;
       }};
