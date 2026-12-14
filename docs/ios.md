@@ -11,21 +11,28 @@ them into `PLUGIN_FORMATS`.
 
 ## Host presets
 
-The iOS AUv3 exposes factory presets to the host when a CLAP implements both
-preset discovery and preset loading. Mark factory content with
-`CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT`. The wrapper numbers the completed
-factory bank from zero in discovery index order. Keep load keys in stable sort
-order across releases, for example by appending zero-padded numeric keys.
+The iOS and macOS AUv3 wrappers expose factory presets when a CLAP plugin
+implements both preset discovery and preset loading. Mark factory content with
+`CLAP_PRESET_DISCOVERY_IS_FACTORY_CONTENT`. Factory numbers match the original
+CLAP index positions used by AUv2. Filtering out non-factory entries can
+leave gaps. Keep load keys in stable sort order across releases, for
+example by appending zero-padded numeric keys.
 
-Plugins with CLAP state can use AudioToolbox's built-in user preset store.
-The host provides the save, overwrite and delete controls. Negative preset
-numbers select stored sounds. With `clap.state-context`, `fullState` uses the
-preset context and `fullStateForDocument` uses the project context. Both use
-ordinary CLAP state when the context extension is absent. Document recall
-restores the saved state directly, even if a preset has since been deleted.
+On iOS 13 and macOS 10.15 or newer, AudioToolbox stores user presets for
+plugins with CLAP state. The host supplies the save, overwrite and delete
+controls. Negative numbers select saved sounds. File-based CLAP entries
+must be accessible inside the extension sandbox.
 
-Run the `check-auv3-presets` target in a macOS tests build to exercise factory
-numbering and state dispatch. In an iOS host, select a factory preset before
+Both `fullState` and `fullStateForDocument` preserve project data. Only an
+explicit AudioToolbox user save and a negative-number recall request the
+preset context. Without `clap.state-context` the wrapper uses ordinary CLAP
+state. Loading a project restores its bytes directly, even if the source
+preset was deleted. A plugin can identify the restored factory slot by
+calling `loaded()` during the restore. A subsequent explicit host selection
+loads that preset again.
+
+In a macOS tests build, build `auv3-tests` and run `ctest -R auv3-preset`
+to check discovery, selection notifications and state dispatch. In an iOS host, select a factory preset before
 opening the editor, save an edited sound, then recall it in a fresh instance.
 Save a project with further edits and confirm they survive deleting the preset.
 
