@@ -77,7 +77,11 @@ The host sets the bounds of the embedded editor. For a resizable plugin,
 the wrapper offers those bounds through `adjust_size` and `set_size` before
 calling `set_parent`. Once parenting succeeds, the wrapper treats the editor
 as attached even if `show` returns false. The plugin should handle later
-size changes as the host lays out its view.
+size changes as the host lays out its view. A plugin resize request updates
+the preferred size. UIKit keeps the host frame until the host changes it.
+
+Run `sh tests/auv3/ios/run.sh` with `CLAP_SDK_ROOT` set and a simulator
+booted to check UIKit attachment and resize requests.
 
 **5. AU identity must be given in CMake.**
 On macOS the wrapper builds a small helper tool that opens your CLAP and

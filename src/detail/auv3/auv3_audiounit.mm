@@ -221,6 +221,8 @@ class AUv3ImplDetail : public Clap::IHost, public Clap::IAutomation, public os::
   // parented (gui->set_parent) only once the view actually enters one.
   bool _guiCreated = false;
   bool _guiShown = false;
+  /// Report a rejected parent once per editor lifetime, even if UIKit retries.
+  bool _parentFailureLogged = false;
   uint32_t _guiWidth = 0;
   uint32_t _guiHeight = 0;
 
@@ -2671,7 +2673,12 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 #else
   window.cocoa = (__bridge void *)parentView;
 #endif
-  if (!gui->set_parent(plugin, &window)) return NO;
+  if (!gui->set_parent(plugin, &window))
+  {
+    if (!_impl->_parentFailureLogged) AUV3ERR("CLAP editor refused set_parent");
+    _impl->_parentFailureLogged = true;
+    return NO;
+  }
   // Embedded editors can be visible after set_parent even when show returns false.
   gui->show(plugin);
   _impl->_guiShown = true;
@@ -2698,6 +2705,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   _impl->_plugin->_ext._gui->destroy(_impl->_plugin->_plugin);
   _impl->_guiCreated = false;
   _impl->_guiShown = false;
+  _impl->_parentFailureLogged = false;
   _impl->_guiParentView = nil;
   _impl->_viewController = nil;
 }
@@ -2720,7 +2728,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   // strict clap-helpers builds treat an unadjusted set_size as host
   // misbehaviour.
   auto *gui = _impl->_plugin->_ext._gui;
-  if (gui->adjust_size) gui->adjust_size(_impl->_plugin->_plugin, &width, &height);
+  if (gui->adjust_size && !gui->adjust_size(_impl->_plugin->_plugin, &width, &height)) return NO;
   if (!gui->set_size(_impl->_plugin->_plugin, width, height)) return NO;
 
   // Keep the cached size in step: prepareGUIAndReturnWidth:height: hands it
@@ -2738,10 +2746,16 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
 // Main-queue continuation of gui_request_resize (see AUv3ImplDetail).
 - (void)_applyGUISizeWidth:(uint32_t)width height:(uint32_t)height
 {
-  if (!_impl) return;
+  if (!_impl || !_impl->_guiCreated) return;
+  __strong ClapAUv3ViewController *vc = _impl->_viewController;
+#if TARGET_OS_IPHONE
+  // The host may decline a plugin preference. Layout commits the actual bounds
+  // through set_size and updates the cached dimensions only on success.
+  if (vc.isViewLoaded) [vc.view setNeedsLayout];
+#else
   _impl->_guiWidth = width;
   _impl->_guiHeight = height;
-  __strong ClapAUv3ViewController *vc = _impl->_viewController;
+#endif
   if (vc) [vc _publishSizeWidth:width height:height];
 }
 
@@ -3158,7 +3172,9 @@ static BOOL clapAUv3FourCC(id value, OSType *outCode)
   // loadView applies the size when it builds the view.
   if (!self.isViewLoaded) return;
 
+#if !TARGET_OS_IPHONE
   self.view.frame = CGRectMake(0, 0, width, height);
+#endif
 
   // Explicit KVO notifications — required for the remote proxy to
   // forward preferredContentSize changes across the XPC boundary
