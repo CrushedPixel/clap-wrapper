@@ -20,8 +20,10 @@ example by appending zero-padded numeric keys.
 
 On iOS 13 and macOS 10.15 or newer, AudioToolbox stores user presets for
 plugins with CLAP state. The host supplies the save, overwrite and delete
-controls. Negative numbers select saved sounds. File-based CLAP entries
-must be accessible inside the extension sandbox.
+controls. Negative numbers select saved sounds by number and name in the
+unit's user library. A host-supplied setting with no matching entry leaves
+the sound unchanged. File-based CLAP entries must be accessible inside the
+extension sandbox.
 
 Project saves and restores through `fullState` and `fullStateForDocument`
 use ordinary `clap.state`, even when the plugin implements `clap.state-context`.
