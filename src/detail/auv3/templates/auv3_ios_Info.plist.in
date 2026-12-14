@@ -7,7 +7,7 @@
     <key>CFBundleExecutable</key>
     <string>@AUV3_OUTPUT_NAME@</string>
     <key>CFBundleIdentifier</key>
-    <string>@AUV3_BUNDLE_IDENTIFIER@</string>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
@@ -24,11 +24,6 @@
     <string>@AUV3_BUNDLE_VERSION@</string>
     <key>MinimumOSVersion</key>
     <string>@AUV3_IOS_DEPLOYMENT_TARGET@</string>
-    <key>UIDeviceFamily</key>
-    <array>
-        <integer>1</integer>
-        <integer>2</integer>
-    </array>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionAttributes</key>
@@ -43,7 +38,7 @@
             <array>
                 <dict>
                     <key>description</key>
-                    <string>@AUV3_OUTPUT_NAME@ CLAP to AUv3 Wrapper</string>
+                    <string>@AUV3_OUTPUT_NAME@</string>
                     <key>factoryFunction</key>
                     <string>@AUV3_FACTORY_CLASS_NAME@</string>
                     <key>manufacturer</key>
@@ -60,7 +55,7 @@
                     <integer>@AUV3_VERSION_INT@</integer>
                     <key>tags</key>
                     <array>
-                        <string>Synth</string>
+                        <string>@AUV3_TAG@</string>
                     </array>
                 </dict>
             </array>

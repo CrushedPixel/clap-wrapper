@@ -250,6 +250,13 @@ function(target_add_auv3_standalone_ios_wrapper)
             XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
             )
 
+    # An empty install path leaves the containing app in UninstalledProducts
+    # during Archive. Preserve any install path chosen by the caller.
+    get_property(_has_install_path TARGET ${AUSAIOS_TARGET} PROPERTY XCODE_ATTRIBUTE_INSTALL_PATH SET)
+    if (NOT _has_install_path AND NOT DEFINED CMAKE_XCODE_ATTRIBUTE_INSTALL_PATH)
+        set_property(TARGET ${AUSAIOS_TARGET} PROPERTY XCODE_ATTRIBUTE_INSTALL_PATH "$(LOCAL_APPS_DIR)")
+    endif()
+
     # --- Signing ---
     # Apply DEVELOPMENT_TEAM to host AND appex. They must agree or the
     # embedded appex won't validate against the host on device install.
@@ -289,10 +296,6 @@ function(target_add_auv3_standalone_ios_wrapper)
     # ID via PlistBuddy; we stopped doing that and instead require the
     # caller to choose `<host-id>.auv3` up front.
     #
-    # Embedding is a copy + re-sign of the HOST (its nested-code hash
-    # changes when we add the appex). The appex itself keeps the signature
-    # Xcode produced. Re-signing uses Xcode's EXPANDED_CODE_SIGN_IDENTITY
-    # env var so device builds get the dev cert and simulator builds fall
-    # back to ad-hoc.
+    # Xcode signs the app after embedding its extension.
     target_embed_auv3_appex(TARGET ${AUSAIOS_TARGET} AUV3_TARGET ${AUSAIOS_AUV3_TARGET})
 endfunction()

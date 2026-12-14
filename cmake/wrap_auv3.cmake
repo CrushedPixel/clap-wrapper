@@ -183,16 +183,12 @@ function(target_add_auv3_wrapper)
             set(AUV3_IOS_DEPLOYMENT_TARGET "15.0")
         endif()
 
-        # The template below bakes the bundle identifier in at configure
-        # time, so the empty-identifier fallback must be resolved HERE —
-        # the shared fallback further down runs after this configure_file
-        # and would leave an empty CFBundleIdentifier in the plist while
-        # PRODUCT_BUNDLE_IDENTIFIER gets the generated default (a mismatch
-        # installd/pluginkit reject).
-        if ("${AUV3_BUNDLE_IDENTIFIER}" STREQUAL "")
-            string(MAKE_C_IDENTIFIER ${AUV3_OUTPUT_NAME} _ios_outidentifier)
-            string(REPLACE "_" "-" _ios_repout ${_ios_outidentifier})
-            set(AUV3_BUNDLE_IDENTIFIER "org.cleveraudio.wrapper.${_ios_repout}.auv3")
+        if(AUV3_INSTRUMENT_TYPE STREQUAL "aufx" OR AUV3_INSTRUMENT_TYPE STREQUAL "aumf")
+            set(AUV3_TAG "Effects")
+        elseif(AUV3_INSTRUMENT_TYPE STREQUAL "aumi")
+            set(AUV3_TAG "MIDI")
+        else()
+            set(AUV3_TAG "Synth")
         endif()
 
         configure_file(
@@ -580,17 +576,11 @@ function(target_embed_auv3_appex)
     set(_appex_name "$<TARGET_PROPERTY:${EMB_AUV3_TARGET},OUTPUT_NAME>.appex")
 
     if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
-        # iOS needs the host re-signed once the appex is in (see the script)
-        add_custom_command(TARGET ${EMB_TARGET} POST_BUILD
-                COMMAND "${CLAP_WRAPPER_CMAKE_CURRENT_SOURCE_DIR}/cmake/ios_embed_appex.sh"
-                    "${_appex_src}"
-                    "$<TARGET_BUNDLE_DIR:${EMB_TARGET}>/PlugIns/${_appex_name}"
-                    "$<TARGET_BUNDLE_DIR:${EMB_TARGET}>"
-                COMMENT "Embedding ${EMB_AUV3_TARGET}.appex into ${EMB_TARGET}")
+        # Let Xcode embed the signed extension before it signs the app.
+        set_property(TARGET ${EMB_TARGET} APPEND PROPERTY XCODE_EMBED_APP_EXTENSIONS ${EMB_AUV3_TARGET})
     else()
         # The appex keeps the signature wrap_auv3.cmake gave it. -H follows the
-        # link an Archive build makes of the appex's products path (see
-        # ios_embed_appex.sh) instead of copying the link itself.
+        # link an Archive build makes of the appex's products path.
         set(_appex_dst "$<TARGET_BUNDLE_DIR:${EMB_TARGET}>/Contents/PlugIns/${_appex_name}")
         add_custom_command(TARGET ${EMB_TARGET} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:${EMB_TARGET}>/Contents/PlugIns"
