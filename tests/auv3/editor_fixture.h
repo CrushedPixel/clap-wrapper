@@ -34,7 +34,8 @@ static void expect(bool ok, const char *why)
 }
 
 /// A plugin that embeds its view during parenting and has no separate show operation.
-static const clap_plugin_t *makePlugin(const clap_plugin_factory_t *, const clap_host_t *host, const char *)
+static const clap_plugin_t *makePlugin(const clap_plugin_factory_t *, const clap_host_t *host,
+                                       const char *)
 {
   testHost = host;
   gui.is_api_supported = [](const clap_plugin_t *, const char *, bool) { return true; };
