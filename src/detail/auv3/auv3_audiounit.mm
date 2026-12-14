@@ -3117,8 +3117,7 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
       auto mainGuard = _impl->_plugin->AlwaysMainThread();
       supported = Clap::AUv3::supportedViewConfigurations(
           configurations, _impl->_plugin->_plugin, closed ? nullptr : _impl->_plugin->_ext._gui,
-          {_impl->_guiWidth, _impl->_guiHeight}, CLAP_WRAPPER_AUV3_LARGEST_VIEW_ONLY,
-          CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT, &_viewSizes);
+          {_impl->_guiWidth, _impl->_guiHeight}, &_viewSizes);
     }
   }
   @synchronized(self)

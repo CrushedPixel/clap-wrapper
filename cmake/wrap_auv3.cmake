@@ -362,21 +362,10 @@ function(target_add_auv3_wrapper)
         target_include_directories(${AUV3_TARGET}-clap-wrapper-auv3-lib INTERFACE "${bhtgoutdir}" "${CLAP_WRAPPER_CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${AUV3_TARGET}-clap-wrapper-auv3-lib INTERFACE clap)
         target_link_libraries(${AUV3_TARGET}-clap-wrapper-auv3-lib INTERFACE clap-wrapper-extensions clap-wrapper-shared-detail clap-wrapper-compile-options)
-        if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
-            # The containing app and the extension both compile the audio unit.
-            if (AUV3_IOS_MAIN_QUEUE)
-                target_compile_definitions(${AUV3_TARGET}-clap-wrapper-auv3-lib INTERFACE
-                        CLAP_WRAPPER_AUV3_MAIN_QUEUE=1)
-            endif()
-            if (NOT DEFINED CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT)
-                set(CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT 0)
-            endif()
-            if (NOT CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT MATCHES "^(0|[1-9][0-9]*)$")
-                message(FATAL_ERROR "CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT must be a nonnegative integer in points")
-            endif()
+        if (CMAKE_SYSTEM_NAME STREQUAL "iOS" AND AUV3_IOS_MAIN_QUEUE)
+            # The extension and its containing app both compile the AU implementation.
             target_compile_definitions(${AUV3_TARGET}-clap-wrapper-auv3-lib INTERFACE
-                    CLAP_WRAPPER_AUV3_LARGEST_VIEW_ONLY=$<BOOL:${CLAP_WRAPPER_AUV3_LARGEST_VIEW_ONLY}>
-                    CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT=${CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT})
+                    CLAP_WRAPPER_AUV3_MAIN_QUEUE=1)
         endif()
     endif ()
 

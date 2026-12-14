@@ -17,8 +17,7 @@ foreach(source IN LISTS test_sources)
             XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 1
             XCODE_ATTRIBUTE_MARKETING_VERSION 1.0
             XCODE_ATTRIBUTE_GENERATE_INFOPLIST_FILE YES)
-    target_compile_definitions(${name} PRIVATE STATICALLY_LINKED_CLAP_ENTRY=1
-            CLAP_WRAPPER_AUV3_LARGEST_VIEW_ONLY=0 CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT=0)
+    target_compile_definitions(${name} PRIVATE STATICALLY_LINKED_CLAP_ENTRY=1)
     target_compile_options(${name} PRIVATE -fobjc-arc)
     target_link_libraries(${name} PRIVATE clap-wrapper-shared-detail
             "-framework CoreGraphics" "-framework UIKit" "-framework CoreAudioKit" "-framework AudioToolbox"

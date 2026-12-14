@@ -123,8 +123,8 @@ the GUI exists is applied when it is prepared.
 
 When a host negotiates again after dismissal, the audio unit remembers
 recently validated sizes without recreating the CLAP GUI. It matches the
-width, height and host control surface, then ranks the current proposals in
-the order the host supplied. Unknown sizes remain unsupported while the
+width, height and host control surface, then returns indices in the order
+of the current proposals. Unknown sizes remain unsupported while the
 editor is closed. A live editor validates each proposal again.
 
 By default, a worker query returns the documented empty set (largest
@@ -143,13 +143,6 @@ retries with the current size on the overflowing axis when that fits.
 If the editor needs more room than the host offers, return a size that
 respects the editor's minimum dimensions or return `false`. The wrapper
 then leaves that proposal out of the supported set.
-
-Two optional CMake settings control which iOS presentations are advertised.
-`CLAP_WRAPPER_AUV3_LARGEST_VIEW_ONLY=ON` keeps the supported frames with
-the largest area and prefers explicit dimensions over wildcards.
-`CLAP_WRAPPER_AUV3_MIN_VIEW_HEIGHT` excludes offers shorter than the given
-number of points. A zero host height remains unconstrained. The defaults
-are `OFF` and `0`. These settings leave live resizing under UIKit's control.
 
 **5. AU identity must be given in CMake.**
 On macOS the wrapper builds a small helper tool that opens your CLAP and
