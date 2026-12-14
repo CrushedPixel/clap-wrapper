@@ -40,7 +40,22 @@ static void runTest(ClapAUv3ViewController *view, UIWindow *window)
     expect(CGSizeEqualToSize(view.preferredContentSize, CGSizeMake(380, 250)),
            "empty response did not select largest");
     expect(CGRectEqualToRect(frame, view.view.frame), "worker resize changed host frame");
-    puts("PASS early selection, fallback, attached layout and worker calls");
+    gui.adjust_size = [](const clap_plugin_t *, uint32_t *w, uint32_t *)
+    {
+      *w = (*w + 9) / 10 * 10;
+      return true;
+    };
+    view.view.frame = CGRectMake(0, 0, 389, 280);
+    [view viewDidLayoutSubviews];
+    expect(width == 380 && height == 280, "rounded-up layout exceeded the host frame");
+    [view viewDidDisappear:NO];
+    gui.create = [](const clap_plugin_t *, const char *, bool)
+    {
+      expect(false, "query recreated a hidden editor");
+      return false;
+    };
+    expect(![unit supportedViewConfigurations:@[small, large]].count, "hidden editor fallback");
+    puts("PASS early selection, fallback, attached layout, worker calls and hidden editor");
     exit(0);
   });
 }

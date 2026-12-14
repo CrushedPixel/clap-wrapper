@@ -59,6 +59,32 @@ int main()
     size = sizeForViewConfiguration(view(0, 0), &plugin, &gui, current);
     expect(size && size->width == 640 && size->height == 300, "both axes unconstrained");
 
+    gui.get_resize_hints = [](const clap_plugin_t *, clap_gui_resize_hints_t *hints)
+    {
+      *hints = {true, true, true, 2, 1};
+      return true;
+    };
+    gui.adjust_size = [](const clap_plugin_t *, uint32_t *width, uint32_t *height)
+    {
+      *height = std::min(*height, *width / 2);
+      *width = *height * 2;
+      return true;
+    };
+    size = sizeForViewConfiguration(view(667, 0), &plugin, &gui, {600, 300});
+    expect(size && size->width == 666 && size->height == 333, "aspect ratio limited by old height");
+    size = sizeForViewConfiguration(view(0, 360), &plugin, &gui, {600, 300});
+    expect(size && size->width == 720 && size->height == 360, "aspect ratio limited by old width");
+    gui.get_resize_hints = nullptr;
+
+    gui.adjust_size = [](const clap_plugin_t *, uint32_t *width, uint32_t *)
+    {
+      *width = (*width + 15) / 16 * 16;
+      return true;
+    };
+    size = sizeForViewConfiguration(modes[1], &plugin, &gui, current);
+    expect(size && size->width == 640 && size->height == 315, "rounded-up width needs smaller retry");
+    expect(!sizeForViewConfiguration(view(0.5, 315), &plugin, &gui, current), "sub-point wildcard");
+
     // The editor rounds its width down and enforces a minimum height.
     gui.adjust_size = [](const clap_plugin_t *, uint32_t *width, uint32_t *height)
     {
