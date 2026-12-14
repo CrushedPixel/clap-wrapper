@@ -128,6 +128,9 @@ set to exercise UIKit negotiation and worker calls.
 For a fixed editor, the wrapper checks the current size. For a resizable
 editor, implement `gui->adjust_size()` to return a usable size in whole
 points for each proposal. A host dimension of zero is unconstrained.
+The wrapper uses fixed aspect ratios from CLAP resize hints to fill an
+unconstrained axis. If an adjustment rounds up past the host bounds, it
+retries with the current size on the overflowing axis when that fits.
 If the editor needs more room than the host offers, return a size that
 respects the editor's minimum dimensions or return `false`. The wrapper
 then leaves that proposal out of the supported set.

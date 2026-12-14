@@ -16,31 +16,62 @@ struct EditorSize
   uint32_t height;
 };
 
-/// Find a size the editor accepts without changing the live view. Both host
-/// controller modes use the same CLAP editor, so only the available space matters.
-inline std::optional<EditorSize> sizeForViewConfiguration(AUAudioUnitViewConfiguration *config,
-                                                          const clap_plugin_t *plugin,
-                                                          const clap_plugin_gui_t *gui, EditorSize size)
+/// Check both the proposed editor size and any host constraints.
+inline bool fitsView(EditorSize size, uint32_t width, uint32_t height)
 {
-  const auto width = config.width;
-  const auto height = config.height;
-  if (gui->can_resize(plugin))
-  {
-    // Check the host's point values before converting to CLAP's unsigned dimensions.
-    if (!(width >= 0 && width <= UINT32_MAX && height >= 0 && height <= UINT32_MAX)) return std::nullopt;
+  return size.width && size.height && (!width || size.width <= width) && (!height || size.height <= height);
+}
 
-    // Zero matches any size on that axis. Start with the current dimension
-    // and let adjust_size apply the plugin's aspect ratio and size limits.
-    if (width != 0) size.width = static_cast<uint32_t>(width);
-    if (height != 0) size.height = static_cast<uint32_t>(height);
-    if (!gui->adjust_size || !gui->adjust_size(plugin, &size.width, &size.height)) return std::nullopt;
+/// Use the same negotiation for advertised sizes and subsequent UIKit layout.
+inline std::optional<EditorSize> adjustedViewSize(uint32_t width, uint32_t height,
+                                                  const clap_plugin_t *plugin,
+                                                  const clap_plugin_gui_t *gui, EditorSize current)
+{
+  EditorSize size{width ? width : current.width, height ? height : current.height};
+  // Give a fixed-aspect plugin room to grow along an unconstrained axis.
+  clap_gui_resize_hints_t hints{};
+  if (((width == 0) != (height == 0)) && gui->get_resize_hints && gui->get_resize_hints(plugin, &hints) &&
+      hints.can_resize_horizontally && hints.can_resize_vertically && hints.preserve_aspect_ratio &&
+      hints.aspect_ratio_width && hints.aspect_ratio_height)
+  {
+    const uint64_t numerator = width ? uint64_t(width) * hints.aspect_ratio_height
+                                     : uint64_t(height) * hints.aspect_ratio_width;
+    const auto denominator = width ? hints.aspect_ratio_width : hints.aspect_ratio_height;
+    const auto extent = (numerator + denominator - 1) / denominator;
+    if (extent > UINT32_MAX) return std::nullopt;
+    if (width)
+      size.height = static_cast<uint32_t>(extent);
+    else
+      size.width = static_cast<uint32_t>(extent);
   }
 
-  // Fixed or constrained editors can leave unused space on either axis.
-  if (!size.width || !size.height || (width != 0 && size.width > width) ||
-      (height != 0 && size.height > height))
+  if (!gui->adjust_size || !gui->adjust_size(plugin, &size.width, &size.height)) return std::nullopt;
+  if (fitsView(size, width, height)) return size;
+
+  // A step-based editor can round up past the container. Try its known size
+  // once on each overflowing axis, keeping the other dimension available.
+  if (width && size.width > width) size.width = current.width;
+  if (height && size.height > height) size.height = current.height;
+  if (!fitsView(size, width, height) || !gui->adjust_size(plugin, &size.width, &size.height) ||
+      !fitsView(size, width, height))
     return std::nullopt;
   return size;
+}
+
+/// Find a size the editor accepts without changing the live view.
+inline std::optional<EditorSize> sizeForViewConfiguration(AUAudioUnitViewConfiguration *config,
+                                                          const clap_plugin_t *plugin,
+                                                          const clap_plugin_gui_t *gui, EditorSize current)
+{
+  // Reject invalid proposals before narrowing to whole UIKit points. Only a
+  // literal zero represents an unconstrained axis.
+  const auto valid = [](CGFloat extent) { return extent == 0 || (extent >= 1 && extent <= UINT32_MAX); };
+  if (!valid(config.width) || !valid(config.height)) return std::nullopt;
+  const auto width = static_cast<uint32_t>(config.width);
+  const auto height = static_cast<uint32_t>(config.height);
+  if (gui->can_resize(plugin)) return adjustedViewSize(width, height, plugin, gui, current);
+  if (!fitsView(current, width, height)) return std::nullopt;
+  return current;
 }
 
 /// Use the host's largest presentation when it selects an unadvertised mode.

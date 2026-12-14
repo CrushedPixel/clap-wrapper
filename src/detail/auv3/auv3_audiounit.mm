@@ -3010,6 +3010,18 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   if (!_impl || !_impl->_plugin || !_impl->_plugin->_ext._gui) return NO;
   auto mainGuard = _impl->_plugin->AlwaysMainThread();
 
+#if TARGET_OS_IPHONE && !TARGET_OS_TV && !TARGET_OS_WATCH
+  // A plugin that rounded up during negotiation must still fit on layout.
+  if (_impl->_plugin->_ext._gui->adjust_size)
+  {
+    auto size = Clap::AUv3::adjustedViewSize(width, height, _impl->_plugin->_plugin,
+                                            _impl->_plugin->_ext._gui,
+                                            {_impl->_guiWidth, _impl->_guiHeight});
+    if (!size) return NO;
+    return [self _setAdjustedGUISize:size->width height:size->height];
+  }
+#endif
+
   // CLAP contract: a host must pass set_size a size the plugin agreed to.
   // Container bounds are arbitrary (rotation, split view), so run them
   // through adjust_size first — a fixed-aspect plugin snaps them here, and
@@ -3094,7 +3106,11 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   // Without main-queue opt-in, a worker cannot call UIKit or wait for the UI.
   // The documented empty result requests the host's largest configuration.
   NSIndexSet *supported = [NSIndexSet indexSet];
-  if (configurations.count && NSThread.isMainThread && [_factoryViewController _ensureGUIPrepared])
+  // A loaded view with a destroyed editor has disappeared. Only an actual
+  // presentation should recreate its native resources.
+  if (configurations.count && NSThread.isMainThread &&
+      (_impl->_guiCreated || !_factoryViewController.isViewLoaded) &&
+      [_factoryViewController _ensureGUIPrepared])
   {
     auto mainGuard = _impl->_plugin->AlwaysMainThread();
     supported = Clap::AUv3::supportedViewConfigurations(configurations, _impl->_plugin->_plugin,
