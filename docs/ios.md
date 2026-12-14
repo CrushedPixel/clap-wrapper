@@ -66,15 +66,22 @@ and hands you a `UIView` parent instead of an `NSView`.
 Your plugin must:
 - report `is_api_supported(CLAP_WINDOW_API_UIKIT)` as true,
 - accept `CLAP_WINDOW_API_UIKIT` in `gui->create()`,
-- treat `clap_window.ptr` as a `UIView` and add its own `UIView` to it.
+- use `clap_window_t::uikit` as the parent `UIView` and add its own view to it.
 
 `CLAP_WINDOW_API_UIKIT` was added to `clap/ext/gui.h` in CLAP 1.2.8, so
 iOS builds need a CLAP SDK of at least that version. The wrapper pins
 1.2.10 (`cmake/base_sdks.cmake`); if you point `CLAP_SDK_ROOT` at an
 older CLAP, the iOS build will not compile.
 
-There are no floating windows on iOS - the editor is always embedded and
-is resized by the host.
+The host sets the bounds of the embedded editor. For a resizable plugin,
+the wrapper offers those bounds through `adjust_size` and `set_size` before
+calling `set_parent`. Once parenting succeeds, the wrapper treats the editor
+as attached even if `show` returns false. The plugin should handle later
+size changes as the host lays out its view. A plugin resize request updates
+the preferred size. UIKit keeps the host frame until the host changes it.
+
+Run `sh tests/auv3/ios/run.sh` with `CLAP_SDK_ROOT` set and a simulator
+booted to check UIKit attachment and resize requests.
 
 **5. AU identity must be given in CMake.**
 On macOS the wrapper builds a small helper tool that opens your CLAP and
