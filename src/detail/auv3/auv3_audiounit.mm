@@ -2809,8 +2809,12 @@ static const char *const _windowApi = CLAP_WINDOW_API_COCOA;
   NSIndexSet *supported = [NSIndexSet indexSet];
   if (configurations.count && NSThread.isMainThread)
   {
-    // Hosts can query again before the view appears. Never recreate the
-    // CLAP GUI or invoke its sizing callbacks just to answer a hidden query.
+    // On reopen, GarageBand can ask which sizes fit after viewDidDisappear:
+    // destroys the CLAP GUI but before viewDidAppear: recreates it. UIKit still
+    // has the loaded view. Returning an empty set here leaves GarageBand showing
+    // a narrower editor with gray side margins and no fullscreen button, even
+    // after the GUI reappears. Answer from previously validated sizes without
+    // creating a hidden GUI or calling its sizing callbacks.
     const bool closed = !_impl->_guiCreated && _factoryViewController.isViewLoaded;
     if (closed || [_factoryViewController _ensureGUIPrepared])
     {
