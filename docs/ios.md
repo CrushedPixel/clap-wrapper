@@ -76,6 +76,37 @@ older CLAP, the iOS build will not compile.
 There are no floating windows on iOS - the editor is always embedded and
 is resized by the host.
 
+On iOS, the wrapper implements [`supportedViewConfigurations`](https://developer.apple.com/documentation/audiotoolbox/auaudiounit/supportedviewconfigurations%28_%3A%29)
+and `selectViewConfiguration`. A host such as GarageBand can offer compact
+and full-screen frames. The wrapper reports every frame that can contain
+the editor, with or without the host's own controls. The host decides
+which modes to offer and when to switch between them. An unsupported
+selection falls back to the largest proposal. A selection made before
+the GUI exists is applied when it is prepared.
+
+When a host negotiates again after dismissal, the audio unit remembers
+recently validated sizes without recreating the CLAP GUI. It matches the
+width, height and host control surface, then returns indices in the order
+of the current proposals. Unknown sizes remain unsupported while the
+editor is closed. A live editor validates each proposal again.
+
+By default, a worker query returns the documented empty set (largest
+presentation) and a worker selection is applied asynchronously on main.
+For builds with main-queue delivery enabled, workers wait for the full
+GUI query and selection on main. The host must keep that queue available.
+Run `sh tests/auv3/ios/run.sh` with a booted simulator and `CLAP_SDK_ROOT`
+set to exercise UIKit negotiation and worker calls.
+
+For a fixed editor, the wrapper checks the current size. For a resizable
+editor, implement `gui->adjust_size()` to return a usable size in whole
+points for each proposal. A host dimension of zero is unconstrained.
+The wrapper uses fixed aspect ratios from CLAP resize hints to fill an
+unconstrained axis. If an adjustment rounds up past the host bounds, it
+retries with the current size on the overflowing axis when that fits.
+If the editor needs more room than the host offers, return a size that
+respects the editor's minimum dimensions or return `false`. The wrapper
+then leaves that proposal out of the supported set.
+
 **5. AU identity must be given in CMake.**
 On macOS the wrapper builds a small helper tool that opens your CLAP and
 reads the AUv2/AUv3 identity out of it. That helper is a macOS binary and
